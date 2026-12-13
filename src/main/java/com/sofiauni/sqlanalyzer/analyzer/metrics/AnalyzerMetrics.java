@@ -1,6 +1,7 @@
 package com.sofiauni.sqlanalyzer.analyzer.metrics;
 
 import com.sofiauni.sqlanalyzer.analyzer.model.DetectionType;
+import com.sofiauni.sqlanalyzer.analyzer.model.Severity;
 
 /**
  * Metrics abstraction so the core has no hard dependency on Micrometer. A no-op implementation
@@ -8,5 +9,5 @@ import com.sofiauni.sqlanalyzer.analyzer.model.DetectionType;
  */
 public interface AnalyzerMetrics {
 
-    void recordDetection(DetectionType type);
+    void recordDetection(DetectionType type, Severity severity);
 }

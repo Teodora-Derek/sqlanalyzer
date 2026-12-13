@@ -22,7 +22,11 @@ Use `gradlew.bat` instead of `./gradlew` outside a POSIX shell.
 - `src/main` — shipped library:
   - `analyzer/{interception,collector,pipeline,correlation,aggregation}` — capture and grouping
   - `analyzer/{detection,recommendation,report,metrics,model}` — analysis and output
+  - `analyzer/telemetry` — OpenTelemetry: `TraceContextCapture` (hot path) and
+    `OpenTelemetryReportSink` (span export)
   - `config/` — auto-configuration and `SqlAnalyzerProperties`
+    - `SqlAnalyzerOpenTelemetryConfiguration` is gated by `@ConditionalOnClass(OpenTelemetry)`
+      and `sqlanalyzer.otel.enabled`
 - `src/test` — tests plus the `demo/` app seeded with anti-patterns. Never shipped.
 - Auto-config classes are registered in
   `src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`.
@@ -32,8 +36,17 @@ Use `gradlew.bat` instead of `./gradlew` outside a POSIX shell.
 - Hot path (request thread): `RequestCorrelationFilter` → proxied `DataSource` → `QueryEventListener`
   → `EventCollector` → `EventQueue`
 - Cold path (virtual threads): `AnalysisDispatcher` → `Correlator` / `Aggregator` → `DetectionEngine`
-  → `RecommendationEngine` (60s dedup) → `ReportStore`, `ReportSink`, `AnalyzerMetrics`
-- Output: `/api/v1/sqlanalyzer/reports` and `/summary`, Micrometer metrics, or a custom `ReportSink`.
+  → `RecommendationEngine` (60s dedup) → `ReportStore`, every `ReportSink` bean (fan-out, each
+  isolated), `AnalyzerMetrics`
+- `EventCollector` captures the trace context with `requestId`. `DetectionEngine` passes the
+  request's first one to the `Recommendation`, and the OTel sink emits a child span of that request.
+- Output:
+  - `/api/v1/sqlanalyzer/reports` and `/summary`
+  - Micrometer metrics: `sqlanalyzer.detections{type,severity}`
+  - `sqlanalyzer.recommendation` spans
+  - custom `ReportSink` beans
+- Demo profile `signoz` (`src/test/resources/application-signoz.properties`) exports OTLP to
+  localhost:4318. By default the OTLP export is off.
 
 ## Invariants (do not break)
 
@@ -41,8 +54,8 @@ Use `gradlew.bat` instead of `./gradlew` outside a POSIX shell.
   `EventQueue` uses non-blocking `offer` and drops the newest item when full.
 - `requestId` is copied into `QueryEvent` on the request thread; ThreadLocals don't reach workers.
 - `DataSourceProxyBeanPostProcessor` stays a `static @Bean` and resolves the listener lazily (`Supplier`).
-- Library stays storage-agnostic: no JPA/DB dependency in `api`/`implementation`. Web, servlet and
-  Micrometer stay `compileOnly`, guarded by `@Conditional*`.
+- Library stays storage-agnostic: no JPA/DB dependency in `api`/`implementation`. Web, servlet,
+  Micrometer and `opentelemetry-api` stay `compileOnly`, guarded by `@Conditional*`.
 - Keep `@ConditionalOnMissingBean` on infrastructure beans so consumers can override them.
 - The whole library is gated by `sqlanalyzer.enabled` (default true) on `SqlAnalyzerAutoConfiguration`;
   new auto-config classes must respect it and be added to the `.imports` file.

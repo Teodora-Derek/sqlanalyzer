@@ -4,6 +4,7 @@ import com.sofiauni.sqlanalyzer.analyzer.aggregation.Aggregator;
 import com.sofiauni.sqlanalyzer.analyzer.model.Detection;
 import com.sofiauni.sqlanalyzer.analyzer.model.QueryEvent;
 import com.sofiauni.sqlanalyzer.analyzer.recommendation.RecommendationEngine;
+import com.sofiauni.sqlanalyzer.analyzer.telemetry.TraceContext;
 
 import java.util.List;
 
@@ -27,9 +28,10 @@ public class DetectionEngine {
     }
 
     public void analyzeRequest(String requestId, List<QueryEvent> events) {
+        TraceContext trace = firstTraceContext(events);
         for (RequestScopedDetector detector : requestScopedDetectors) {
             for (Detection detection : detector.inspect(requestId, events)) {
-                recommendationEngine.handle(detection);
+                recommendationEngine.handle(detection, trace);
             }
         }
     }
@@ -40,5 +42,14 @@ public class DetectionEngine {
                 recommendationEngine.handle(detection);
             }
         }
+    }
+
+    private static TraceContext firstTraceContext(List<QueryEvent> events) {
+        for (QueryEvent event : events) {
+            if (event.traceContext() != null) {
+                return event.traceContext();
+            }
+        }
+        return null;
     }
 }

@@ -24,6 +24,7 @@ A consumer adds the dependency and the analyzer transparently wraps the applicat
 - [FAQ / deep dive](#faq--deep-dive) (answers your specific questions)
 - [Configuration reference](#configuration-reference)
 - [Running the demo](#running-the-demo)
+- [OpenTelemetry / SigNoz](#opentelemetry--signoz)
 - [Known limitations](#known-limitations)
 
 ---
@@ -50,12 +51,13 @@ code. Boot reads:
 src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
 ```
 
-which activates three configuration classes:
+which activates four configuration classes:
 
 | Class | Condition | Creates |
 |---|---|---|
 | `SqlAnalyzerMetricsConfiguration` | Micrometer on classpath | `AnalyzerMetrics` (Micrometer-backed if a `MeterRegistry` bean exists, otherwise no-op) |
-| `SqlAnalyzerAutoConfiguration` | `sqlanalyzer.enabled=true` (default) | The whole pipeline: `SqlNormalizer`, `EventQueue`, `EventCollector`, `QueryEventListener`, `Aggregator`, the 7 detectors, `ReportStore`, default no-op `ReportSink`, `RecommendationEngine`, `DetectionEngine`, `Correlator`, `AnalysisDispatcher`, and the `DataSourceProxyBeanPostProcessor` |
+| `SqlAnalyzerOpenTelemetryConfiguration` | `opentelemetry-api` on classpath, `sqlanalyzer.otel.enabled=true` (default) | `OpenTelemetryTraceContextCapture` and `OpenTelemetryReportSink` (see [OpenTelemetry / SigNoz](#opentelemetry--signoz)) |
+| `SqlAnalyzerAutoConfiguration` | `sqlanalyzer.enabled=true` (default) | The whole pipeline: `SqlNormalizer`, `EventQueue`, a no-op `TraceContextCapture` fallback, `EventCollector`, `QueryEventListener`, `Aggregator`, the 7 detectors, `ReportStore`, `RecommendationEngine` (fed every `ReportSink` bean), `DetectionEngine`, `Correlator`, `AnalysisDispatcher`, and the `DataSourceProxyBeanPostProcessor` |
 | `SqlAnalyzerWebAutoConfiguration` | Servlet web app | `RequestCorrelationFilter` (highest precedence) and `ReportController` |
 
 Two wiring details matter most:
@@ -91,7 +93,8 @@ A single HTTP request crosses two threading worlds — the **hot path** (request
 4. **Lightweight capture.** `EventCollector.collect(...)` does the only "thinking" on the hot path,
    and it is deliberately cheap: normalize the SQL (`SqlNormalizer`: literals → `?`, IN-lists
    collapsed, whitespace squashed, lowercased), hash it (SHA-256, truncated), detect the query type,
-   read the `requestId` from the `ThreadLocal`, optionally capture a stack hint, and assemble an
+   read the `requestId` from the `ThreadLocal`, optionally capture a stack hint, read the active
+   trace context if OpenTelemetry is present (another `ThreadLocal` read), and assemble an
    immutable `QueryEvent` record.
 5. **Handoff and bail.** The event is `offer`ed onto `EventQueue`. The request thread's involvement
    ends here — this is the hot/cold boundary.
@@ -107,7 +110,8 @@ A single HTTP request crosses two threading worlds — the **hot path** (request
    separate scheduled pass (every 30s) runs `analyzeAggregate()` for the `LongRunningQueryDetector`.
 9. **Recommendation + storage.** Each `Detection` goes to `RecommendationEngine.handle()`: dedup
    (same finding within 60s suppressed) → map `DetectionType` to advice → build a `Recommendation` →
-   write to `ReportStore`, the `ReportSink`, and the metrics counter.
+   write to `ReportStore`, every `ReportSink` bean, and the metrics counter. Request-scoped
+   recommendations carry the request's trace context.
 10. **Read-out.** `ReportController` exposes the store at `/api/v1/sqlanalyzer/reports` and `/summary`.
 
 ---
@@ -130,7 +134,7 @@ flowchart TD
         Engine["DetectionEngine<br/>7 detectors"]
         Reco["RecommendationEngine<br/>dedup + advice"]
         Store["ReportStore<br/>in-memory ring buffer"]
-        Sink["ReportSink<br/>(pluggable, default no-op)"]
+        Sink["ReportSink beans<br/>(pluggable, fan-out; OTel span sink)"]
         Metrics["AnalyzerMetrics<br/>(optional Micrometer)"]
     end
     Filter --> DS --> Listener --> Collector --> Queue
@@ -177,14 +181,19 @@ correlator/aggregator. The queue itself stores nothing permanently — it is a t
 ### Are the analytics exported somewhere or persisted in a database?
 
 **Not by default.** Out of the box there is **no database persistence**. Detections and
-recommendations live only in the in-memory `ReportStore`. There are, however, three optional
+recommendations live only in the in-memory `ReportStore`. There are, however, four optional
 export/observation channels:
 
-1. **`ReportSink`** — a pluggable interface called for every recommendation. The default
-   implementation is a no-op. This is the extension point for real persistence (see next question).
-2. **`AnalyzerMetrics`** — if Micrometer is present, per-type detection counters plus queue
-   depth/dropped gauges are published, so they can be scraped by Prometheus and shown in Grafana.
-3. **`ReportController`** — read-only HTTP endpoints (`/api/v1/sqlanalyzer/reports`, `/summary`)
+1. **`ReportSink`** — a pluggable interface called for every recommendation. Every `ReportSink`
+   bean is called (fan-out); with none, nothing is exported. This is the extension point for real
+   persistence (see next question).
+2. **`AnalyzerMetrics`** — if Micrometer is present, detection counters (tagged by type and
+   severity) plus queue depth/dropped gauges are published, so they can be scraped by Prometheus
+   or pushed over OTLP.
+3. **OpenTelemetry spans** — if `opentelemetry-api` is present, each recommendation is also
+   exported as a span inside the offending request's trace (see
+   [OpenTelemetry / SigNoz](#opentelemetry--signoz)).
+4. **`ReportController`** — read-only HTTP endpoints (`/api/v1/sqlanalyzer/reports`, `/summary`)
    for ad-hoc inspection.
 
 ### How do reports and recommendations get stored, and where?
@@ -197,13 +206,15 @@ app clears it.
 `RecommendationEngine.handle()` is the single write point. For each detection it:
 - suppresses near-duplicate findings within a 60-second window,
 - maps the `DetectionType` to human advice (description + suggested fix),
-- writes the resulting `Recommendation` to `ReportStore`, to the `ReportSink`, and to metrics.
+- writes the resulting `Recommendation` to `ReportStore`, to every `ReportSink`, and to metrics.
+  A sink that throws is logged and skipped; it does not stop the other sinks or the metric.
 
 ### In a real system there must be some storage — how would I add it?
 
 Yes. For anything beyond local debugging you provide your own `ReportSink` bean and the library uses
-it automatically (it backs off its default no-op via `@ConditionalOnMissingBean`). Example: persist
-to a table.
+it automatically. `RecommendationEngine` calls every `ReportSink` bean, so yours runs alongside the
+OpenTelemetry sink rather than replacing it. Sinks run on the analysis workers, never on the request
+thread. Example: persist to a table.
 
 ```java
 @Component
@@ -311,6 +322,7 @@ All properties are optional and have sensible defaults. Prefix: `sqlanalyzer`.
 | `sqlanalyzer.detectors.transaction-span-threshold` | `50` | Statements within one transaction |
 | `sqlanalyzer.report.capacity` | `500` | Max recommendations kept in the in-memory store |
 | `sqlanalyzer.report.endpoint-enabled` | `true` | Expose the read-only report controller (web apps only) |
+| `sqlanalyzer.otel.enabled` | `true` | Capture trace context and export recommendations as OpenTelemetry spans (only with `opentelemetry-api` on the classpath) |
 
 Thresholds are per-application because, as the method notes, *what is an anomaly in one service may
 be normal in another*.
@@ -361,12 +373,116 @@ To verify the library build and run the test suite:
 
 ---
 
+## OpenTelemetry / SigNoz
+
+The analyzer can export its findings over OpenTelemetry, so they land in SigNoz, Grafana, Jaeger,
+Datadog or any OTLP backend. OTel is only the transport: the classification ("this is N+1, use
+JOIN FETCH") still comes from the analyzer. The library depends on `opentelemetry-api` only as
+`compileOnly`; nothing changes for consumers that don't have it.
+
+### What is exported
+
+**Metric** (via Micrometer, any registry, e.g. `micrometer-registry-otlp`):
+
+| Name | Type | Tags |
+|---|---|---|
+| `sqlanalyzer.detections` | counter | `type` (e.g. `n_plus_one`), `severity` (`high`/`medium`/`low`) |
+| `sqlanalyzer.queue.size`, `sqlanalyzer.queue.dropped` | gauges | — |
+
+Every detection is counted, sampled or not. Tags are low-cardinality by design: SQL text and
+`requestId` go on spans, never on metrics.
+
+**Span** `sqlanalyzer.recommendation` (scope `com.sofiauni.sqlanalyzer`, kind `INTERNAL`), one per
+recommendation:
+
+| Attribute | Example |
+|---|---|
+| `sqlanalyzer.type` | `N_PLUS_ONE` |
+| `sqlanalyzer.severity` | `HIGH` |
+| `sqlanalyzer.request_id` | analyzer request UUID (absent for aggregate detections) |
+| `sqlanalyzer.description` | `N+1 query pattern: …` |
+| `sqlanalyzer.suggested_action` | `Use JOIN FETCH, …` |
+| `sqlanalyzer.sample_sql` | string array of normalized SQL |
+
+The span is a **child of the request's server span**, so it shows up in that request's trace
+waterfall. Because analysis runs after the request has finished, the trace context is captured on
+the request thread with each query (a `ThreadLocal` read, like `requestId`) and carried to the
+worker. The `/api/v1/sqlanalyzer/reports` JSON includes the same `trace` (traceId, spanId), so a
+report entry can be looked up in the tracing UI.
+
+Caveats:
+- If the request's trace was **not sampled**, no recommendation span is exported (parent-based
+  sampling). The metric still counts it.
+- `LONG_RUNNING_QUERY` is an aggregate detection with no single request, so it becomes a **root span**.
+- The span starts after the request span ended, so it trails the server span in the waterfall.
+
+### Enabling it in an application
+
+The library uses the application's `OpenTelemetry` bean. With Spring Boot that means
+`spring-boot-starter-actuator` plus:
+
+```gradle
+implementation 'io.micrometer:micrometer-tracing-bridge-otel'   // traces + OpenTelemetry bean
+implementation 'io.opentelemetry:opentelemetry-exporter-otlp'   // span export
+implementation 'io.micrometer:micrometer-registry-otlp'         // metric export
+```
+
+```properties
+management.tracing.sampling.probability=1.0
+management.otlp.tracing.endpoint=http://localhost:4318/v1/traces
+management.otlp.metrics.export.url=http://localhost:4318/v1/metrics
+```
+
+With the OpenTelemetry Java agent instead, no bean is needed: the library falls back to
+`GlobalOpenTelemetry`. Turn the whole feature off with `sqlanalyzer.otel.enabled=false`.
+
+### Local SigNoz quick start
+
+SigNoz Community edition is free to self-host. On Windows run it with Docker Engine inside WSL2,
+not Docker Desktop (ClickHouse Keeper can crash under Docker Desktop). Install it with the
+`foundryctl` installer from the SigNoz docs. In this setup the UI is moved to **:3301**, because the
+demo app uses 8080. OTLP listens on :4317 (gRPC) and :4318 (HTTP).
+
+Run the demo with the `signoz` profile (`src/test/resources/application-signoz.properties`), which
+samples every request and exports traces and metrics (10s step) to `localhost:4318`:
+
+```bash
+SPRING_PROFILES_ACTIVE=signoz ./gradlew bootTestRun
+# PowerShell: $env:SPRING_PROFILES_ACTIVE='signoz'; .\gradlew.bat bootTestRun
+
+curl localhost:8080/api/demo/orders        # N+1
+curl localhost:8080/api/demo/products/raw  # SELECT *
+```
+
+Then in SigNoz (http://localhost:3301), service `sqlanalyzer-demo`:
+- **Traces:** filter `name = 'sqlanalyzer.recommendation'` or `sqlanalyzer.type = 'N_PLUS_ONE'`
+  and open the trace to see the advice under `GET /api/demo/orders`.
+- **Metrics:** chart `sqlanalyzer.detections` grouped by `type` and `severity`.
+
+Identical findings are de-duplicated for 60s, so repeat calls within a minute add no new span.
+
+Without the profile, OTLP metric export is off (`management.otlp.metrics.export.enabled=false` in
+the test `application.properties`) and no trace exporter is configured, so tests and CI never call out.
+
+### Querying with the SigNoz MCP server
+
+The official SigNoz MCP server lets an AI assistant query the same data (`signoz_list_services`,
+`signoz_search_traces`, `signoz_query_metrics`, …). Run it in HTTP mode (e.g. the
+`signoz/signoz-mcp-server` image with `TRANSPORT_MODE=http`, `SIGNOZ_URL`, and `SIGNOZ_API_KEY` from
+a SigNoz service account with the Admin role), then register it:
+
+```bash
+claude mcp add --scope user --transport http signoz http://localhost:8000/mcp
+```
+
+---
+
 ## Known limitations
 
 These follow the research method's stated scope (section 4.7), plus a couple of implementation notes:
 
 - **In-memory, single-instance, volatile.** No persistence and no cross-service/cross-instance
-  correlation by default. Add a `ReportSink` for durability.
+  correlation by default. Add a `ReportSink` for durability, or export to an OpenTelemetry backend.
 - **`transactionId` is a connection id**, not a true DB transaction id — an approximation under
   connection-pool reuse.
 - **Row count is best-effort.** `datasource-proxy` exposes affected-row counts for writes but not

@@ -29,6 +29,9 @@ public class SqlAnalyzerProperties {
     @NestedConfigurationProperty
     private final Report report = new Report();
 
+    @NestedConfigurationProperty
+    private final Otel otel = new Otel();
+
     public boolean isEnabled() {
         return enabled;
     }
@@ -63,6 +66,10 @@ public class SqlAnalyzerProperties {
 
     public Report getReport() {
         return report;
+    }
+
+    public Otel getOtel() {
+        return otel;
     }
 
     /** Bounded async queue + worker pool (section 4.3, 4.4). */
@@ -174,6 +181,20 @@ public class SqlAnalyzerProperties {
 
         public void setEndpointEnabled(boolean endpointEnabled) {
             this.endpointEnabled = endpointEnabled;
+        }
+    }
+
+    /** OpenTelemetry export; only effective when {@code opentelemetry-api} is on the classpath. */
+    public static class Otel {
+        /** Capture trace context per query and export recommendations as spans. */
+        private boolean enabled = true;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
         }
     }
 }
