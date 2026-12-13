@@ -18,7 +18,7 @@ class DetectorsTest {
 
     private static QueryEvent select(String normalizedSql) {
         return new QueryEvent(normalizedSql, normalizedSql, Integer.toHexString(normalizedSql.hashCode()),
-                QueryType.SELECT, 1_000, -1, System.nanoTime(), "tx", "req", null);
+                QueryType.SELECT, 1_000, -1, System.nanoTime(), "tx", "req", null, null);
     }
 
     @Test

@@ -23,6 +23,7 @@ import com.sofiauni.sqlanalyzer.analyzer.pipeline.EventQueue;
 import com.sofiauni.sqlanalyzer.analyzer.recommendation.RecommendationEngine;
 import com.sofiauni.sqlanalyzer.analyzer.report.ReportSink;
 import com.sofiauni.sqlanalyzer.analyzer.report.ReportStore;
+import com.sofiauni.sqlanalyzer.analyzer.telemetry.TraceContextCapture;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -56,10 +57,18 @@ public class SqlAnalyzerAutoConfiguration {
         return new EventQueue(properties.getQueue().getCapacity());
     }
 
+    /** Fallback when no tracing library is present; see {@link SqlAnalyzerOpenTelemetryConfiguration}. */
     @Bean
     @ConditionalOnMissingBean
-    public EventCollector eventCollector(SqlNormalizer normalizer, EventQueue eventQueue, SqlAnalyzerProperties properties) {
-        return new EventCollector(normalizer, eventQueue, properties);
+    public TraceContextCapture traceContextCapture() {
+        return TraceContextCapture.none();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public EventCollector eventCollector(SqlNormalizer normalizer, EventQueue eventQueue, SqlAnalyzerProperties properties,
+                                         TraceContextCapture traceContextCapture) {
+        return new EventCollector(normalizer, eventQueue, properties, traceContextCapture);
     }
 
     @Bean
@@ -123,21 +132,16 @@ public class SqlAnalyzerAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public ReportSink reportSink() {
-        return recommendation -> {
-        };
-    }
-
-    @Bean
-    @ConditionalOnMissingBean
     public AnalyzerMetrics analyzerMetrics() {
         return new NoOpAnalyzerMetrics();
     }
 
     @Bean
     @ConditionalOnMissingBean
-    public RecommendationEngine recommendationEngine(ReportStore reportStore, ReportSink reportSink, AnalyzerMetrics metrics) {
-        return new RecommendationEngine(reportStore, reportSink, metrics);
+    public RecommendationEngine recommendationEngine(ReportStore reportStore, ObjectProvider<ReportSink> reportSinks,
+                                                     AnalyzerMetrics metrics) {
+        // Fan out to every ReportSink bean (consumer sinks, the OTel sink); none is fine too.
+        return new RecommendationEngine(reportStore, reportSinks.orderedStream().toList(), metrics);
     }
 
     @Bean
