@@ -1,8 +1,11 @@
 package com.sofiauni.sqlanalyzer.analyzer.model;
 
+import com.sofiauni.sqlanalyzer.analyzer.telemetry.TraceContext;
+
 /**
  * Minimal, immutable observation captured for a single executed SQL statement,
  * as defined in the methodology (section 4.2 "Input Data").
+ * {@code traceContext} is null when no tracing library is active.
  */
 public record QueryEvent(
         String rawSql,
@@ -14,6 +17,7 @@ public record QueryEvent(
         long timestampNs,
         String transactionId,
         String requestId,
-        String stackHint
+        String stackHint,
+        TraceContext traceContext
 ) {
 }

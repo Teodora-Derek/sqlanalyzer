@@ -4,6 +4,7 @@ import com.sofiauni.sqlanalyzer.analyzer.correlation.RequestContext;
 import com.sofiauni.sqlanalyzer.analyzer.model.QueryEvent;
 import com.sofiauni.sqlanalyzer.analyzer.model.QueryType;
 import com.sofiauni.sqlanalyzer.analyzer.pipeline.EventQueue;
+import com.sofiauni.sqlanalyzer.analyzer.telemetry.TraceContextCapture;
 import com.sofiauni.sqlanalyzer.config.SqlAnalyzerProperties;
 
 /**
@@ -16,11 +17,14 @@ public class EventCollector {
     private final SqlNormalizer normalizer;
     private final EventQueue eventQueue;
     private final SqlAnalyzerProperties properties;
+    private final TraceContextCapture traceContextCapture;
 
-    public EventCollector(SqlNormalizer normalizer, EventQueue eventQueue, SqlAnalyzerProperties properties) {
+    public EventCollector(SqlNormalizer normalizer, EventQueue eventQueue, SqlAnalyzerProperties properties,
+                          TraceContextCapture traceContextCapture) {
         this.normalizer = normalizer;
         this.eventQueue = eventQueue;
         this.properties = properties;
+        this.traceContextCapture = traceContextCapture;
     }
 
     public void collect(String rawSql, long durationNs, long rowCount, String transactionId) {
@@ -38,7 +42,9 @@ public class EventCollector {
                 System.nanoTime(),
                 transactionId,
                 RequestContext.getRequestId(),
-                properties.isCaptureStackHint() ? captureStackHint() : null
+                properties.isCaptureStackHint() ? captureStackHint() : null,
+                // Like requestId: read here, on the request thread, because the cold path can't see it.
+                traceContextCapture.current()
         );
         eventQueue.offerEvent(event);
     }

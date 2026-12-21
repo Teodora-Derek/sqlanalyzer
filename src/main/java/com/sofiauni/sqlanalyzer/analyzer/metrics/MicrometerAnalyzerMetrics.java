@@ -1,37 +1,41 @@
 package com.sofiauni.sqlanalyzer.analyzer.metrics;
 
 import com.sofiauni.sqlanalyzer.analyzer.model.DetectionType;
+import com.sofiauni.sqlanalyzer.analyzer.model.Severity;
 import com.sofiauni.sqlanalyzer.analyzer.pipeline.EventQueue;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 
-import java.util.EnumMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Micrometer-backed metrics: per-type detection counters plus gauges for queue depth and
- * dropped events (section 4.6). Only created when a {@code MeterRegistry} bean exists.
+ * Micrometer-backed metrics: detection counters tagged by type and severity, plus gauges for queue
+ * depth and dropped events (section 4.6). Only created when a {@code MeterRegistry} bean exists.
+ * Counters are registered lazily, because one detection type can be reported with more than one
+ * severity (e.g. {@code MISSING_PAGINATION}).
  */
 public class MicrometerAnalyzerMetrics implements AnalyzerMetrics {
 
-    private final Map<DetectionType, Counter> detectionCounters = new EnumMap<>(DetectionType.class);
+    private final MeterRegistry registry;
+    private final Map<String, Counter> detectionCounters = new ConcurrentHashMap<>();
 
     public MicrometerAnalyzerMetrics(MeterRegistry registry, EventQueue eventQueue) {
-        for (DetectionType type : DetectionType.values()) {
-            detectionCounters.put(type, Counter.builder("sqlanalyzer.detections")
-                    .tag("type", type.name().toLowerCase())
-                    .description("Number of detections by type")
-                    .register(registry));
-        }
+        this.registry = registry;
         registry.gauge("sqlanalyzer.queue.size", eventQueue, EventQueue::size);
         registry.gauge("sqlanalyzer.queue.dropped", eventQueue, EventQueue::droppedCount);
     }
 
     @Override
-    public void recordDetection(DetectionType type) {
-        Counter counter = detectionCounters.get(type);
-        if (counter != null) {
-            counter.increment();
-        }
+    public void recordDetection(DetectionType type, Severity severity) {
+        String typeTag = type.name().toLowerCase();
+        String severityTag = severity.name().toLowerCase();
+        detectionCounters
+                .computeIfAbsent(typeTag + "|" + severityTag, key -> Counter.builder("sqlanalyzer.detections")
+                        .tag("type", typeTag)
+                        .tag("severity", severityTag)
+                        .description("Number of detections by type and severity")
+                        .register(registry))
+                .increment();
     }
 }

@@ -6,32 +6,46 @@ import com.sofiauni.sqlanalyzer.analyzer.model.DetectionType;
 import com.sofiauni.sqlanalyzer.analyzer.model.Recommendation;
 import com.sofiauni.sqlanalyzer.analyzer.report.ReportSink;
 import com.sofiauni.sqlanalyzer.analyzer.report.ReportStore;
+import com.sofiauni.sqlanalyzer.analyzer.telemetry.TraceContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Turns a {@link Detection} into an actionable {@link Recommendation} (section 4.6), stores it,
- * exports it to the optional sink and records a metric. Recent duplicate detections are
+ * exports it to every registered {@link ReportSink} and records a metric. Recent duplicate detections are
  * suppressed to avoid flooding the report with the same finding.
  */
 public class RecommendationEngine {
 
     private static final long DEDUP_WINDOW_MS = 60_000;
 
+    private static final Logger LOG = LoggerFactory.getLogger(RecommendationEngine.class);
+
     private final ReportStore reportStore;
-    private final ReportSink reportSink;
+    private final List<ReportSink> reportSinks;
     private final AnalyzerMetrics metrics;
     private final Map<String, Long> recentlyEmitted = new ConcurrentHashMap<>();
 
-    public RecommendationEngine(ReportStore reportStore, ReportSink reportSink, AnalyzerMetrics metrics) {
+    public RecommendationEngine(ReportStore reportStore, List<ReportSink> reportSinks, AnalyzerMetrics metrics) {
         this.reportStore = reportStore;
-        this.reportSink = reportSink;
+        this.reportSinks = List.copyOf(reportSinks);
         this.metrics = metrics;
     }
 
     public void handle(Detection detection) {
+        handle(detection, null);
+    }
+
+    /**
+     * @param trace the originating request's trace context, or {@code null} (aggregate detections,
+     *              or no tracing library)
+     */
+    public void handle(Detection detection, TraceContext trace) {
         if (isDuplicate(detection)) {
             return;
         }
@@ -44,12 +58,25 @@ public class RecommendationEngine {
                 advice.description(),
                 advice.action(),
                 detection.sampleSql(),
-                Instant.now()
+                Instant.now(),
+                trace
         );
 
         reportStore.add(recommendation);
-        reportSink.export(recommendation);
-        metrics.recordDetection(detection.type());
+        for (ReportSink sink : reportSinks) {
+            exportTo(sink, recommendation);
+        }
+        metrics.recordDetection(detection.type(), detection.severity());
+    }
+
+    /** One failing sink must not stop the other sinks or the metric. */
+    private static void exportTo(ReportSink sink, Recommendation recommendation) {
+        try {
+            sink.export(recommendation);
+        } catch (RuntimeException e) {
+            LOG.warn("SQL analyzer report sink failed [sink={}, error={}]",
+                    sink.getClass().getName(), e.toString());
+        }
     }
 
     private boolean isDuplicate(Detection detection) {
