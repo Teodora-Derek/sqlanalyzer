@@ -4,7 +4,6 @@ import com.sofiauni.sqlanalyzer.analyzer.detection.DetectionEngine;
 import com.sofiauni.sqlanalyzer.analyzer.model.QueryEvent;
 
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -13,10 +12,13 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  * Groups queries by their originating {@code requestId} (section 4.4 step 4). When a request
  * window closes it hands the full ordered sequence to the {@link DetectionEngine} and evicts
  * the window. Events without a correlation id are ignored here (they still feed the aggregator).
+ *
+ * <p>A window can be abandoned: its end marker was dropped by a full queue, or another worker handled
+ * the marker before the request's last query. {@link #evictIdleSince} removes such windows.
  */
 public class Correlator {
 
-    private final ConcurrentHashMap<String, Queue<QueryEvent>> activeRequests = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, RequestWindow> activeRequests = new ConcurrentHashMap<>();
     private final DetectionEngine detectionEngine;
 
     public Correlator(DetectionEngine detectionEngine) {
@@ -28,14 +30,33 @@ public class Correlator {
         if (requestId == null) {
             return;
         }
-        activeRequests.computeIfAbsent(requestId, key -> new ConcurrentLinkedQueue<>()).add(event);
+        activeRequests.computeIfAbsent(requestId, key -> new RequestWindow()).add(event);
     }
 
     public void onRequestEnd(String requestId) {
-        Queue<QueryEvent> events = activeRequests.remove(requestId);
-        if (events == null || events.isEmpty()) {
+        RequestWindow window = activeRequests.remove(requestId);
+        if (window == null || window.events.isEmpty()) {
             return;
         }
-        detectionEngine.analyzeRequest(requestId, new ArrayList<>(events));
+        detectionEngine.analyzeRequest(requestId, new ArrayList<>(window.events));
+    }
+
+    /**
+     * Discards windows whose last event was recorded before {@code cutoffMillis} (epoch millis). They
+     * are not analyzed, because their data may be partial.
+     */
+    public void evictIdleSince(long cutoffMillis) {
+        activeRequests.values().removeIf(window -> window.lastEventMillis < cutoffMillis);
+    }
+
+    private static final class RequestWindow {
+
+        private final Queue<QueryEvent> events = new ConcurrentLinkedQueue<>();
+        private volatile long lastEventMillis = System.currentTimeMillis();
+
+        private void add(QueryEvent event) {
+            events.add(event);
+            lastEventMillis = System.currentTimeMillis();
+        }
     }
 }

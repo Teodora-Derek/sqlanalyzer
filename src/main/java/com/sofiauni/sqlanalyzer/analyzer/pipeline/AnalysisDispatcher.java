@@ -15,14 +15,15 @@ import java.util.concurrent.TimeUnit;
 /**
  * The cold path (section 4.4 step 4). Drains {@link EventQueue} on a pool of Java 21 virtual
  * threads, feeding each event into the {@link Correlator} and {@link Aggregator}, and runs
- * aggregate detectors on a periodic schedule. Nothing here executes on the request thread,
- * which is the core of hypothesis H1 (asynchronous processing).
+ * aggregate detectors and the eviction of abandoned requests on a periodic schedule. Nothing here
+ * executes on the request thread, which is the core of hypothesis H1 (asynchronous processing).
  */
 public class AnalysisDispatcher implements SmartLifecycle {
 
     private static final Logger LOG = LoggerFactory.getLogger(AnalysisDispatcher.class);
     private static final long POLL_TIMEOUT_MS = 200;
     private static final long AGGREGATE_INTERVAL_S = 30;
+    private static final long REQUEST_IDLE_TIMEOUT_MS = 300_000;
 
     private final EventQueue eventQueue;
     private final Correlator correlator;
@@ -58,7 +59,7 @@ public class AnalysisDispatcher implements SmartLifecycle {
             thread.setDaemon(true);
             return thread;
         });
-        scheduler.scheduleAtFixedRate(this::runAggregate,
+        scheduler.scheduleAtFixedRate(this::runPeriodic,
                 AGGREGATE_INTERVAL_S, AGGREGATE_INTERVAL_S, TimeUnit.SECONDS);
         LOG.info("SQL analyzer dispatcher started [workers={}]", workerCount);
     }
@@ -90,11 +91,25 @@ public class AnalysisDispatcher implements SmartLifecycle {
         }
     }
 
+    /** Each step handles its own failures: an exception escaping here would cancel the schedule. */
+    private void runPeriodic() {
+        runAggregate();
+        evictAbandonedRequests();
+    }
+
     private void runAggregate() {
         try {
             detectionEngine.analyzeAggregate(aggregator);
         } catch (Exception | LinkageError | StackOverflowError e) {
             LOG.warn("SQL analyzer aggregate pass failed [error={}]", e.toString());
+        }
+    }
+
+    private void evictAbandonedRequests() {
+        try {
+            correlator.evictIdleSince(System.currentTimeMillis() - REQUEST_IDLE_TIMEOUT_MS);
+        } catch (Exception | LinkageError | StackOverflowError e) {
+            LOG.warn("SQL analyzer request eviction failed [error={}]", e.toString());
         }
     }
 
