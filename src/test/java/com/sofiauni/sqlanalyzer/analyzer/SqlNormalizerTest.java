@@ -34,6 +34,31 @@ class SqlNormalizerTest {
     }
 
     @Test
+    void whenLiteralHasEscapedQuotes_thenReplacedAsOneLiteral() {
+        assertThat(subject.normalize("SELECT id FROM t WHERE a = 'it''s' AND b = '' AND c = ''''"))
+                .isEqualTo("select id from t where a = ? and b = ? and c = ?");
+    }
+
+    @Test
+    void whenLiteralIsVeryLong_thenNormalizedWithoutStackOverflow() {
+        assertThat(subject.normalize("SELECT id FROM t WHERE a = '" + "x".repeat(100_000) + "'"))
+                .isEqualTo("select id from t where a = ?");
+        assertThat(subject.normalize("SELECT id FROM t WHERE a = '" + "x''".repeat(100_000) + "'"))
+                .isEqualTo("select id from t where a = ?");
+    }
+
+    @Test
+    void whenInListIsVeryLong_thenNormalizedWithoutStackOverflow() {
+        String placeholders = "?" + ", ?".repeat(29_999);
+        String numbers = "1" + " , 2".repeat(29_999);
+
+        assertThat(subject.normalize("SELECT id FROM t WHERE id IN (" + placeholders + ")"))
+                .isEqualTo("select id from t where id in (?)");
+        assertThat(subject.normalize("SELECT id FROM t WHERE id IN (" + numbers + ")"))
+                .isEqualTo("select id from t where id in (?)");
+    }
+
+    @Test
     void detectsQueryType() {
         assertThat(subject.detectType("  SELECT 1")).isEqualTo(QueryType.SELECT);
         assertThat(subject.detectType("INSERT INTO x VALUES (1)")).isEqualTo(QueryType.INSERT);

@@ -73,7 +73,8 @@ public class AnalysisDispatcher implements SmartLifecycle {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return;
-            } catch (RuntimeException e) {
+            } catch (Exception | LinkageError | StackOverflowError e) {
+                // An uncaught Error would silently end this worker.
                 LOG.warn("SQL analyzer worker failed to process an item [error={}]", e.toString());
             }
         }
@@ -92,7 +93,7 @@ public class AnalysisDispatcher implements SmartLifecycle {
     private void runAggregate() {
         try {
             detectionEngine.analyzeAggregate(aggregator);
-        } catch (RuntimeException e) {
+        } catch (Exception | LinkageError | StackOverflowError e) {
             LOG.warn("SQL analyzer aggregate pass failed [error={}]", e.toString());
         }
     }

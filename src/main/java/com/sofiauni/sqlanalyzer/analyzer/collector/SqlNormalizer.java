@@ -17,9 +17,11 @@ import java.util.regex.Pattern;
  */
 public class SqlNormalizer {
 
-    private static final Pattern STRING_LITERAL = Pattern.compile("'(?:[^']|'')*'");
+    // Possessive quantifiers: a plain (?:...)* group recurses once per repetition in java.util.regex,
+    // so a long literal or IN list would throw StackOverflowError on the request thread.
+    private static final Pattern STRING_LITERAL = Pattern.compile("'[^']*+(?:''[^']*+)*+'");
     private static final Pattern NUMERIC_LITERAL = Pattern.compile("(?<![a-zA-Z_$.])\\b\\d+(?:\\.\\d+)?\\b");
-    private static final Pattern PLACEHOLDER_LIST = Pattern.compile("\\?(?:\\s*,\\s*\\?)+");
+    private static final Pattern PLACEHOLDER_LIST = Pattern.compile("\\?(?:\\s*+,\\s*+\\?)++");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     public String normalize(String rawSql) {
