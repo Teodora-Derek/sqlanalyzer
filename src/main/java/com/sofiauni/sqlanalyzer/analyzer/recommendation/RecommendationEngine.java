@@ -14,11 +14,12 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongSupplier;
 
 /**
  * Turns a {@link Detection} into an actionable {@link Recommendation} (section 4.6), stores it,
- * exports it to every registered {@link ReportSink} and records a metric. Recent duplicate detections are
- * suppressed to avoid flooding the report with the same finding.
+ * and exports it to every registered {@link ReportSink}. The same finding is reported at most once per
+ * window to avoid flooding the report, but the metric counts every detection.
  */
 public class RecommendationEngine {
 
@@ -29,12 +30,20 @@ public class RecommendationEngine {
     private final ReportStore reportStore;
     private final List<ReportSink> reportSinks;
     private final AnalyzerMetrics metrics;
+    private final LongSupplier clockMillis;
     private final Map<String, Long> recentlyEmitted = new ConcurrentHashMap<>();
 
     public RecommendationEngine(ReportStore reportStore, List<ReportSink> reportSinks, AnalyzerMetrics metrics) {
+        this(reportStore, reportSinks, metrics, System::currentTimeMillis);
+    }
+
+    /** @param clockMillis current time in milliseconds; lets tests control the deduplication window */
+    public RecommendationEngine(ReportStore reportStore, List<ReportSink> reportSinks, AnalyzerMetrics metrics,
+                                LongSupplier clockMillis) {
         this.reportStore = reportStore;
         this.reportSinks = List.copyOf(reportSinks);
         this.metrics = metrics;
+        this.clockMillis = clockMillis;
     }
 
     public void handle(Detection detection) {
@@ -46,6 +55,7 @@ public class RecommendationEngine {
      *              or no tracing library)
      */
     public void handle(Detection detection, TraceContext trace) {
+        metrics.recordDetection(detection.type(), detection.severity());
         if (isDuplicate(detection)) {
             return;
         }
@@ -66,10 +76,9 @@ public class RecommendationEngine {
         for (ReportSink sink : reportSinks) {
             exportTo(sink, recommendation);
         }
-        metrics.recordDetection(detection.type(), detection.severity());
     }
 
-    /** One failing sink must not stop the other sinks or the metric. */
+    /** One failing sink must not stop the other sinks. */
     private static void exportTo(ReportSink sink, Recommendation recommendation) {
         try {
             sink.export(recommendation);
@@ -79,11 +88,28 @@ public class RecommendationEngine {
         }
     }
 
+    /**
+     * The window starts when a finding is emitted and repeats do not extend it, so a constant problem
+     * is reported again once per window.
+     */
     private boolean isDuplicate(Detection detection) {
         String key = detection.type() + "|" + String.join(";", detection.sampleSql());
-        long now = System.currentTimeMillis();
-        Long previous = recentlyEmitted.put(key, now);
-        return previous != null && (now - previous) < DEDUP_WINDOW_MS;
+        long now = clockMillis.getAsLong();
+        // A flag, not "returned value == now": two workers can call this in the same millisecond.
+        boolean[] emitted = {false};
+        recentlyEmitted.compute(key, (k, previous) -> {
+            if (previous != null && now - previous < DEDUP_WINDOW_MS) {
+                return previous;
+            }
+            emitted[0] = true;
+            return now;
+        });
+        if (emitted[0]) {
+            // Must stay outside compute(): changing the map inside the lambda can throw
+            // IllegalStateException ("Recursive update") or deadlock the workers.
+            recentlyEmitted.values().removeIf(emittedAt -> now - emittedAt >= DEDUP_WINDOW_MS);
+        }
+        return !emitted[0];
     }
 
     private record Advice(String description, String action) {
