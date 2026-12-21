@@ -15,6 +15,7 @@ Use `gradlew.bat` instead of `./gradlew` outside a POSIX shell.
 - Single test method: `./gradlew test --tests "*DetectorsTest.methodName"`.
 - No lint/format task is configured; `build` is the only gate.
 - `./gradlew bootTestRun` — demo app on :8080, needs Docker (`bootRun` and `bootJar` don't apply).
+- `./gradlew demoTraffic -Pseconds=300 -Prps=10` — traffic mix against a running demo.
 - CI (`.github/workflows/gradle-ci.yml`) runs `./gradlew build` on JDK 21.
 
 ## Layout
@@ -36,7 +37,7 @@ Use `gradlew.bat` instead of `./gradlew` outside a POSIX shell.
 - Hot path (request thread): `RequestCorrelationFilter` → proxied `DataSource` → `QueryEventListener`
   → `EventCollector` → `EventQueue`
 - Cold path (virtual threads): `AnalysisDispatcher` → `Correlator` / `Aggregator` → `DetectionEngine`
-  → `RecommendationEngine` (60s dedup) → `ReportStore`, every `ReportSink` bean (fan-out, each
+  → `RecommendationEngine` (counts every detection, then 60s dedup) → `ReportStore`, every `ReportSink` bean (fan-out, each
   isolated), `AnalyzerMetrics`
 - `EventCollector` captures the trace context with `requestId`. `DetectionEngine` passes the
   request's first one to the `Recommendation`, and the OTel sink emits a child span of that request.
@@ -52,6 +53,8 @@ Use `gradlew.bat` instead of `./gradlew` outside a POSIX shell.
 
 - Analysis must never slow the request. Hot path does cheap work only: no blocking, no I/O.
   `EventQueue` uses non-blocking `offer` and drops the newest item when full.
+- `QueryEventListener.afterQuery` never throws and never logs SQL: datasource-proxy doesn't guard
+  listeners, so an exception there would fail the consumer's query.
 - `requestId` is copied into `QueryEvent` on the request thread; ThreadLocals don't reach workers.
 - `DataSourceProxyBeanPostProcessor` stays a `static @Bean` and resolves the listener lazily (`Supplier`).
 - Library stays storage-agnostic: no JPA/DB dependency in `api`/`implementation`. Web, servlet,
@@ -59,7 +62,7 @@ Use `gradlew.bat` instead of `./gradlew` outside a POSIX shell.
 - Keep `@ConditionalOnMissingBean` on infrastructure beans so consumers can override them.
 - The whole library is gated by `sqlanalyzer.enabled` (default true) on `SqlAnalyzerAutoConfiguration`;
   new auto-config classes must respect it and be added to the `.imports` file.
-- Fixed timings (30s aggregate interval in `AnalysisDispatcher`, 60s dedup in `RecommendationEngine`,
+- Fixed timings (30s aggregate interval and 5 min request eviction in `AnalysisDispatcher`, 60s dedup in `RecommendationEngine`,
   60s window in `SqlAnalyzerAutoConfiguration`) are constants, not properties.
 - Detector thresholds come from `SqlAnalyzerProperties` (prefix `sqlanalyzer`), never literals,
   because what counts as an anomaly differs per service.
@@ -100,4 +103,5 @@ Use `gradlew.bat` instead of `./gradlew` outside a POSIX shell.
 - Results are in memory, single-instance, and lost on restart.
 - `transactionId` is really the connection id.
 - SELECT row counts are best-effort.
-- A dropped request-end marker leaves that request in `Correlator`, never analyzed.
+- A request whose end marker is dropped, or handled before its last query, is evicted from
+  `Correlator` after 5 min idle and never analyzed.
