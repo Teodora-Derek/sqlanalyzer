@@ -68,3 +68,15 @@ tasks.named('test') {
 tasks.named('bootTestRun') {
 	mainClass = 'com.sofiauni.sqlanalyzer.TestSqlanalyzerApplication'
 }
+
+// Generate traffic against a running demo: ./gradlew demoTraffic -Pseconds=300 -Prps=10
+tasks.register('demoTraffic', JavaExec) {
+	group = 'application'
+	description = 'Sends a realistic traffic mix to the running demo app (-Pseconds, -Prps, -PbaseUrl).'
+	classpath = sourceSets.test.runtimeClasspath
+	javaLauncher = javaToolchains.launcherFor(java.toolchain)
+	mainClass = 'com.sofiauni.sqlanalyzer.demo.traffic.DemoTraffic'
+	args project.findProperty('seconds') ?: '300',
+			project.findProperty('rps') ?: '10',
+			project.findProperty('baseUrl') ?: 'http://localhost:8080'
+}
