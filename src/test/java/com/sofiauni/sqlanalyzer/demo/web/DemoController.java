@@ -2,6 +2,7 @@ package com.sofiauni.sqlanalyzer.demo.web;
 
 import com.sofiauni.sqlanalyzer.demo.service.CatalogService;
 import com.sofiauni.sqlanalyzer.demo.service.OrderService;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -14,7 +15,7 @@ import java.util.Map;
 
 /**
  * Demo endpoints, each deliberately exercising one inefficient access pattern so the analyzer has
- * something to detect. This controller is part of the test harness and is not shipped with the library.
+ * something to detect, except the healthy {@code GET /orders/{id}}. This controller is part of the test harness and is not shipped with the library.
  */
 @RestController
 @RequestMapping("/api/demo")
@@ -31,6 +32,11 @@ public class DemoController {
     @GetMapping("/orders")
     public List<OrderService.OrderSummary> orders() {
         return orderService.listOrdersWithItemCounts();
+    }
+
+    @GetMapping("/orders/{id}")
+    public ResponseEntity<OrderService.OrderDetails> order(@PathVariable Long id) {
+        return ResponseEntity.of(orderService.findOrder(id));
     }
 
     @GetMapping("/orders/{id}/repeated")

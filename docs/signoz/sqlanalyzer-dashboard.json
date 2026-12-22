@@ -1,0 +1,567 @@
+{
+  "schemaVersion": "v6",
+  "generateName": true,
+  "tags": [
+    {
+      "key": "app",
+      "value": "sqlanalyzer"
+    }
+  ],
+  "spec": {
+    "display": {
+      "name": "SQL Analyzer",
+      "description": "What the SQL Analyzer library finds in the demo app (service sqlanalyzer-demo): detections, traffic, latency, the analyzer's own queue and the latest recommendations."
+    },
+    "variables": [],
+    "panels": {
+      "detections-by-type": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Detections per minute by type",
+            "description": "Every detection is counted, including repeats whose recommendation is suppressed for 60 s."
+          },
+          "plugin": {
+            "kind": "signoz/BarChartPanel",
+            "spec": {
+              "visualization": {
+                "stackedBarChart": true
+              },
+              "formatting": {
+                "decimalPrecision": "0"
+              },
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "name": "A",
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "signal": "metrics",
+                    "name": "A",
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "sqlanalyzer.detections",
+                        "timeAggregation": "increase",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "service.name = 'sqlanalyzer-demo'"
+                    },
+                    "legend": "{{type}}",
+                    "order": [
+                      {
+                        "key": {
+                          "name": "__result"
+                        },
+                        "direction": "desc"
+                      }
+                    ],
+                    "limit": 100,
+                    "groupBy": [
+                      {
+                        "name": "type",
+                        "fieldContext": "attribute",
+                        "fieldDataType": "string",
+                        "signal": "metrics"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "detections-by-severity": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Detections per minute by severity"
+          },
+          "plugin": {
+            "kind": "signoz/BarChartPanel",
+            "spec": {
+              "visualization": {
+                "stackedBarChart": true
+              },
+              "formatting": {
+                "decimalPrecision": "0"
+              },
+              "legend": {
+                "position": "bottom",
+                "customColors": {
+                  "high": "#F1575F",
+                  "medium": "#F5B225",
+                  "low": "#4E74F8"
+                }
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "name": "A",
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "signal": "metrics",
+                    "name": "A",
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "sqlanalyzer.detections",
+                        "timeAggregation": "increase",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "service.name = 'sqlanalyzer-demo'"
+                    },
+                    "legend": "{{severity}}",
+                    "order": [
+                      {
+                        "key": {
+                          "name": "__result"
+                        },
+                        "direction": "desc"
+                      }
+                    ],
+                    "limit": 100,
+                    "groupBy": [
+                      {
+                        "name": "severity",
+                        "fieldContext": "attribute",
+                        "fieldDataType": "string",
+                        "signal": "metrics"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "requests-by-endpoint": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Requests per minute by endpoint",
+            "description": "GET /api/demo/orders/{id} is the healthy endpoint; the others are anti-patterns."
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "decimalPrecision": "0"
+              },
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "name": "A",
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "signal": "traces",
+                    "name": "A",
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "expression": "count()"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "service.name = 'sqlanalyzer-demo' AND name LIKE '%/api/demo/%' AND (isEntryPoint = true OR isRoot = true)"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "name",
+                        "fieldContext": "span",
+                        "fieldDataType": "string",
+                        "signal": "traces"
+                      }
+                    ],
+                    "legend": "{{name}}",
+                    "order": [
+                      {
+                        "key": {
+                          "name": "count()"
+                        },
+                        "direction": "desc"
+                      }
+                    ],
+                    "limit": 100
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "p95-by-endpoint": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "p95 latency by endpoint"
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "ns"
+              },
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "name": "A",
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "signal": "traces",
+                    "name": "A",
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "expression": "p95(duration_nano)"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "service.name = 'sqlanalyzer-demo' AND name LIKE '%/api/demo/%' AND (isEntryPoint = true OR isRoot = true)"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "name",
+                        "fieldContext": "span",
+                        "fieldDataType": "string",
+                        "signal": "traces"
+                      }
+                    ],
+                    "legend": "{{name}}",
+                    "order": [
+                      {
+                        "key": {
+                          "name": "p95(duration_nano)"
+                        },
+                        "direction": "desc"
+                      }
+                    ],
+                    "limit": 100
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "queue-size": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Analyzer queue size",
+            "description": "Highest value seen per minute. The default capacity is 10,000 events."
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "axes": {
+                "softMin": 0
+              },
+              "formatting": {
+                "decimalPrecision": "0"
+              },
+              "legend": {
+                "position": "bottom"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "name": "A",
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "signal": "metrics",
+                    "name": "A",
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "sqlanalyzer.queue.size",
+                        "timeAggregation": "max",
+                        "spaceAggregation": "max"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "service.name = 'sqlanalyzer-demo'"
+                    },
+                    "legend": "queue size",
+                    "order": [
+                      {
+                        "key": {
+                          "name": "__result"
+                        },
+                        "direction": "desc"
+                      }
+                    ],
+                    "limit": 100
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "queue-dropped": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Dropped events per minute",
+            "description": "Should stay at 0. Above 0 means the analyzer is overloaded and its findings are incomplete."
+          },
+          "plugin": {
+            "kind": "signoz/BarChartPanel",
+            "spec": {
+              "axes": {
+                "softMin": 0
+              },
+              "formatting": {
+                "decimalPrecision": "0"
+              },
+              "legend": {
+                "position": "bottom",
+                "customColors": {
+                  "dropped": "#F1575F"
+                }
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "name": "A",
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "signal": "metrics",
+                    "name": "A",
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "sqlanalyzer.queue.dropped",
+                        "timeAggregation": "increase",
+                        "spaceAggregation": "sum",
+                        "temporality": "cumulative"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "service.name = 'sqlanalyzer-demo'"
+                    },
+                    "legend": "dropped",
+                    "order": [
+                      {
+                        "key": {
+                          "name": "__result"
+                        },
+                        "direction": "desc"
+                      }
+                    ],
+                    "limit": 100
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "latest-recommendations": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Latest recommendations",
+            "description": "One row per reported finding, at most once per 60 s for the same finding. Open a row to see the request's trace."
+          },
+          "plugin": {
+            "kind": "signoz/ListPanel",
+            "spec": {
+              "selectFields": [
+                {
+                  "name": "sqlanalyzer.type",
+                  "fieldContext": "attribute",
+                  "fieldDataType": "string",
+                  "signal": "traces"
+                },
+                {
+                  "name": "sqlanalyzer.severity",
+                  "fieldContext": "attribute",
+                  "fieldDataType": "string",
+                  "signal": "traces"
+                },
+                {
+                  "name": "sqlanalyzer.sample_sql",
+                  "fieldContext": "attribute",
+                  "fieldDataType": "string",
+                  "signal": "traces"
+                },
+                {
+                  "name": "sqlanalyzer.suggested_action",
+                  "fieldContext": "attribute",
+                  "fieldDataType": "string",
+                  "signal": "traces"
+                }
+              ]
+            }
+          },
+          "queries": [
+            {
+              "kind": "raw",
+              "spec": {
+                "name": "A",
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "signal": "traces",
+                    "name": "A",
+                    "filter": {
+                      "expression": "service.name = 'sqlanalyzer-demo' AND name = 'sqlanalyzer.recommendation'"
+                    },
+                    "selectFields": [
+                      {
+                        "name": "sqlanalyzer.type",
+                        "fieldContext": "attribute",
+                        "fieldDataType": "string",
+                        "signal": "traces"
+                      },
+                      {
+                        "name": "sqlanalyzer.severity",
+                        "fieldContext": "attribute",
+                        "fieldDataType": "string",
+                        "signal": "traces"
+                      },
+                      {
+                        "name": "sqlanalyzer.sample_sql",
+                        "fieldContext": "attribute",
+                        "fieldDataType": "string",
+                        "signal": "traces"
+                      },
+                      {
+                        "name": "sqlanalyzer.suggested_action",
+                        "fieldContext": "attribute",
+                        "fieldDataType": "string",
+                        "signal": "traces"
+                      }
+                    ],
+                    "order": [
+                      {
+                        "key": {
+                          "name": "timestamp"
+                        },
+                        "direction": "desc"
+                      }
+                    ],
+                    "limit": 50
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 6,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/detections-by-type"
+              }
+            },
+            {
+              "x": 6,
+              "y": 0,
+              "width": 6,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/detections-by-severity"
+              }
+            },
+            {
+              "x": 0,
+              "y": 7,
+              "width": 6,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/requests-by-endpoint"
+              }
+            },
+            {
+              "x": 6,
+              "y": 7,
+              "width": 6,
+              "height": 7,
+              "content": {
+                "$ref": "#/spec/panels/p95-by-endpoint"
+              }
+            },
+            {
+              "x": 0,
+              "y": 14,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/queue-size"
+              }
+            },
+            {
+              "x": 6,
+              "y": 14,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/queue-dropped"
+              }
+            },
+            {
+              "x": 0,
+              "y": 20,
+              "width": 12,
+              "height": 10,
+              "content": {
+                "$ref": "#/spec/panels/latest-recommendations"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

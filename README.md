@@ -89,7 +89,8 @@ A single HTTP request crosses two threading worlds — the **hot path** (request
 3. **Interception fires.** For each statement, `datasource-proxy` calls
    `QueryEventListener.afterQuery(...)` **on the request thread**. The listener extracts duration
    (ms → ns), row count (from the JDBC result / update count), and a transaction id (the JDBC
-   connection id), then calls the collector for every query in the batch.
+   connection id), then calls the collector for every query in the batch. If the analyzer fails
+   here, the listener logs it (never the SQL) and swallows it, so the application's query is not affected.
 4. **Lightweight capture.** `EventCollector.collect(...)` does the only "thinking" on the hot path,
    and it is deliberately cheap: normalize the SQL (`SqlNormalizer`: literals → `?`, IN-lists
    collapsed, whitespace squashed, lowercased), hash it (SHA-256, truncated), detect the query type,
@@ -107,11 +108,12 @@ A single HTTP request crosses two threading worlds — the **hot path** (request
    - A `RequestEnd` item → `Correlator.onRequestEnd()` removes that request's list and hands the
      **full ordered sequence** to the `DetectionEngine`.
 8. **Detection runs.** `DetectionEngine.analyzeRequest()` runs every request-scoped detector. A
-   separate scheduled pass (every 30s) runs `analyzeAggregate()` for the `LongRunningQueryDetector`.
-9. **Recommendation + storage.** Each `Detection` goes to `RecommendationEngine.handle()`: dedup
-   (same finding within 60s suppressed) → map `DetectionType` to advice → build a `Recommendation` →
-   write to `ReportStore`, every `ReportSink` bean, and the metrics counter. Request-scoped
-   recommendations carry the request's trace context.
+   separate scheduled pass (every 30s) runs `analyzeAggregate()` for the `LongRunningQueryDetector`
+   and discards requests that have been idle in the `Correlator` for 5 minutes.
+9. **Recommendation + storage.** Each `Detection` goes to `RecommendationEngine.handle()`: count it
+   in the metric → dedup (the same finding is reported at most once per 60s) → map `DetectionType` to
+   advice → build a `Recommendation` → write to `ReportStore` and every `ReportSink` bean.
+   Request-scoped recommendations carry the request's trace context.
 10. **Read-out.** `ReportController` exposes the store at `/api/v1/sqlanalyzer/reports` and `/summary`.
 
 ---
@@ -188,8 +190,8 @@ export/observation channels:
    bean is called (fan-out); with none, nothing is exported. This is the extension point for real
    persistence (see next question).
 2. **`AnalyzerMetrics`** — if Micrometer is present, detection counters (tagged by type and
-   severity) plus queue depth/dropped gauges are published, so they can be scraped by Prometheus
-   or pushed over OTLP.
+   severity), a queue depth gauge and a dropped events counter are published, so they can be scraped
+   by Prometheus or pushed over OTLP.
 3. **OpenTelemetry spans** — if `opentelemetry-api` is present, each recommendation is also
    exported as a span inside the offending request's trace (see
    [OpenTelemetry / SigNoz](#opentelemetry--signoz)).
@@ -204,10 +206,12 @@ capacity, the oldest recommendation is dropped. It is **process-local and volati
 app clears it.
 
 `RecommendationEngine.handle()` is the single write point. For each detection it:
-- suppresses near-duplicate findings within a 60-second window,
+- counts the detection in the metric, duplicate or not,
+- suppresses repeats of a finding for 60 seconds after it was reported. Repeats do not extend the
+  window, so a constant problem is reported again about once a minute,
 - maps the `DetectionType` to human advice (description + suggested fix),
-- writes the resulting `Recommendation` to `ReportStore`, to every `ReportSink`, and to metrics.
-  A sink that throws is logged and skipped; it does not stop the other sinks or the metric.
+- writes the resulting `Recommendation` to `ReportStore` and to every `ReportSink`.
+  A sink that throws is logged and skipped; it does not stop the other sinks.
 
 ### In a real system there must be some storage — how would I add it?
 
@@ -270,14 +274,14 @@ Two independent correlation keys are attached to **every** `QueryEvent`:
 calls `eventQueue.poll(200ms, MILLISECONDS)` and, for any item returned, calls `dispatch(...)` which
 fans `Query` items into the `Correlator` + `Aggregator` and routes `RequestEnd` items to
 `Correlator.onRequestEnd()`. A separate single daemon thread runs the periodic aggregate detection
-pass every 30 seconds. Exceptions in a worker are caught and logged so one bad item never kills the
-loop.
+pass and the eviction of abandoned requests every 30 seconds. Exceptions in a worker are caught and
+logged so one bad item never kills the loop.
 
 ### What happens when the queue is full?
 
 It applies a **drop-newest** policy. `EventQueue.offerEvent`/`offerRequestEnd` use the non-blocking
 `ArrayBlockingQueue.offer(...)`; if the queue is at capacity, `offer` returns `false`, the event is
-**discarded**, and an `AtomicLong droppedCount` is incremented (exposed as a Micrometer gauge,
+**discarded**, and an `AtomicLong droppedCount` is incremented (exposed as a Micrometer counter,
 `sqlanalyzer.queue.dropped`). The request thread is **never blocked** — under load the analyzer
 sacrifices completeness to protect application latency. This is the concrete implementation of
 "graceful degradation" / "overhead must not correlate with the critical path."
@@ -362,6 +366,17 @@ curl localhost:8080/api/v1/sqlanalyzer/summary
 curl localhost:8080/actuator/prometheus | grep sqlanalyzer
 ```
 
+To generate continuous traffic instead, run `demoTraffic` while the demo is up:
+
+```bash
+./gradlew demoTraffic                       # 300 s at about 10 requests/s
+./gradlew demoTraffic -Pseconds=60 -Prps=20 # optional: -PbaseUrl=http://localhost:8080
+```
+
+The rate rises and falls in a wave. About 70% of the requests go to the healthy endpoint
+`GET /api/demo/orders/{id}`, the rest to the anti-patterns above, and `/import` runs every 10 seconds.
+At the end it prints requests, errors and p95 latency per endpoint.
+
 Detection is asynchronous and request-scoped detectors fire only when a request **finishes**, so
 allow a moment after the calls before reading `/reports`.
 
@@ -387,10 +402,12 @@ JOIN FETCH") still comes from the analyzer. The library depends on `opentelemetr
 | Name | Type | Tags |
 |---|---|---|
 | `sqlanalyzer.detections` | counter | `type` (e.g. `n_plus_one`), `severity` (`high`/`medium`/`low`) |
-| `sqlanalyzer.queue.size`, `sqlanalyzer.queue.dropped` | gauges | — |
+| `sqlanalyzer.queue.size` | gauge | — |
+| `sqlanalyzer.queue.dropped` | counter | — |
 
-Every detection is counted, sampled or not. Tags are low-cardinality by design: SQL text and
-`requestId` go on spans, never on metrics.
+Every detection is counted: sampled or not, and also when its recommendation is suppressed as a
+duplicate. A slow query counts once per 30s aggregate pass, not once per execution. Tags are
+low-cardinality by design: SQL text and `requestId` go on spans, never on metrics.
 
 **Span** `sqlanalyzer.recommendation` (scope `com.sofiauni.sqlanalyzer`, kind `INTERNAL`), one per
 recommendation:
@@ -415,6 +432,10 @@ Caveats:
   sampling). The metric still counts it.
 - `LONG_RUNNING_QUERY` is an aggregate detection with no single request, so it becomes a **root span**.
 - The span starts after the request span ended, so it trails the server span in the waterfall.
+- Export is best-effort. If the collector is down or the SDK's span queue is full, recommendation
+  spans are lost and no analyzer metric shows it; failed exports appear only in the application's log.
+  Metrics are cumulative by default, so counts catch up on the next successful push unless the
+  application restarts first. `/api/v1/sqlanalyzer/reports` still lists recent findings.
 
 ### Enabling it in an application
 
@@ -459,7 +480,11 @@ Then in SigNoz (http://localhost:3301), service `sqlanalyzer-demo`:
   and open the trace to see the advice under `GET /api/demo/orders`.
 - **Metrics:** chart `sqlanalyzer.detections` grouped by `type` and `severity`.
 
-Identical findings are de-duplicated for 60s, so repeat calls within a minute add no new span.
+Identical findings are de-duplicated for 60s, so repeat calls within a minute add no new span. The
+metric still counts them.
+
+For charts, import the ready-made dashboard `docs/signoz/sqlanalyzer-dashboard.json` (in SigNoz:
+Dashboards → New dashboard → Import JSON) and run `./gradlew demoTraffic`.
 
 Without the profile, OTLP metric export is off (`management.otlp.metrics.export.enabled=false` in
 the test `application.properties`) and no trace exporter is configured, so tests and CI never call out.
@@ -488,9 +513,10 @@ These follow the research method's stated scope (section 4.7), plus a couple of 
 - **Row count is best-effort.** `datasource-proxy` exposes affected-row counts for writes but not
   consumed rows for `SELECT`s, so `MissingPaginationDetector` mostly fires on structural unbounded
   scans (no `WHERE`/`LIMIT`) rather than a strict `rowCount >= N`.
-- **Drop-newest can drop a `RequestEnd` marker.** Under sustained overflow, if a request's end
-  marker is dropped, that request's bucket in the `Correlator` is never closed/analyzed and lingers
-  in the map. A bounded TTL/eviction on `Correlator` active requests is a sensible future hardening.
+- **Abandoned requests are never analyzed.** A request's end marker can be dropped by a full queue, or
+  handled by another worker before the request's last query. What is left in the `Correlator` is
+  discarded after 5 minutes without a new query. For the same reason, a request that runs no SQL for
+  over 5 minutes loses its earlier queries from the analysis.
 - **Textual (not AST) normalization.** Two semantically equal queries with different text may hash
   differently. An AST-based normalizer would be more precise but heavier.
 - **PostgreSQL is the primary target.** Other dialects need normalization/pagination rules checked
