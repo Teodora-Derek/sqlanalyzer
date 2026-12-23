@@ -164,8 +164,9 @@ public class SqlAnalyzerAutoConfiguration {
                                                  Correlator correlator,
                                                  Aggregator aggregator,
                                                  DetectionEngine detectionEngine,
-                                                 SqlAnalyzerProperties properties) {
+                                                 SqlAnalyzerProperties properties,
+                                                 AnalyzerMetrics metrics) {
         return new AnalysisDispatcher(eventQueue, correlator, aggregator, detectionEngine,
-                properties.getQueue().getWorkers());
+                properties.getQueue().getWorkers(), metrics);
     }
 }
