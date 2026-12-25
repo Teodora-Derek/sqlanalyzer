@@ -69,14 +69,15 @@ tasks.named('bootTestRun') {
 	mainClass = 'com.sofiauni.sqlanalyzer.TestSqlanalyzerApplication'
 }
 
-// Generate traffic against a running demo: ./gradlew demoTraffic -Pseconds=300 -Prps=10
+// Generate traffic against a running demo: ./gradlew demoTraffic -Pscenario=burst -Pseconds=60
+// Scenarios: mix (default), burst, spike, flood, slow. See DemoTraffic's Javadoc for the defaults.
 tasks.register('demoTraffic', JavaExec) {
 	group = 'application'
-	description = 'Sends a realistic traffic mix to the running demo app (-Pseconds, -Prps, -PbaseUrl).'
+	description = 'Sends load to the running demo app (-Pscenario, -Pseconds, -Prps, -Pconcurrency, -Pqueries, -PbaseUrl).'
 	classpath = sourceSets.test.runtimeClasspath
 	javaLauncher = javaToolchains.launcherFor(java.toolchain)
 	mainClass = 'com.sofiauni.sqlanalyzer.demo.traffic.DemoTraffic'
-	args project.findProperty('seconds') ?: '300',
-			project.findProperty('rps') ?: '10',
-			project.findProperty('baseUrl') ?: 'http://localhost:8080'
+	args(['scenario', 'seconds', 'rps', 'concurrency', 'queries', 'baseUrl']
+			.findAll { project.hasProperty(it) }
+			.collect { "${it}=${project.property(it)}" })
 }
