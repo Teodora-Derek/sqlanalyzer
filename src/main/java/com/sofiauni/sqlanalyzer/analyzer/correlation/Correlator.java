@@ -4,6 +4,7 @@ import com.sofiauni.sqlanalyzer.analyzer.detection.DetectionEngine;
 import com.sofiauni.sqlanalyzer.analyzer.model.QueryEvent;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -33,20 +34,32 @@ public class Correlator {
         activeRequests.computeIfAbsent(requestId, key -> new RequestWindow()).add(event);
     }
 
-    public void onRequestEnd(String requestId) {
+    /** @return whether a window with events existed and was analyzed */
+    public boolean onRequestEnd(String requestId) {
         RequestWindow window = activeRequests.remove(requestId);
         if (window == null || window.events.isEmpty()) {
-            return;
+            return false;
         }
         detectionEngine.analyzeRequest(requestId, new ArrayList<>(window.events));
+        return true;
     }
 
     /**
      * Discards windows whose last event was recorded before {@code cutoffMillis} (epoch millis). They
      * are not analyzed, because their data may be partial.
+     *
+     * @return the number of windows discarded
      */
-    public void evictIdleSince(long cutoffMillis) {
-        activeRequests.values().removeIf(window -> window.lastEventMillis < cutoffMillis);
+    public int evictIdleSince(long cutoffMillis) {
+        int evicted = 0;
+        Iterator<RequestWindow> windows = activeRequests.values().iterator();
+        while (windows.hasNext()) {
+            if (windows.next().lastEventMillis < cutoffMillis) {
+                windows.remove();
+                evicted++;
+            }
+        }
+        return evicted;
     }
 
     private static final class RequestWindow {

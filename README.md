@@ -24,6 +24,7 @@ A consumer adds the dependency and the analyzer transparently wraps the applicat
 - [FAQ / deep dive](#faq--deep-dive) (answers your specific questions)
 - [Configuration reference](#configuration-reference)
 - [Running the demo](#running-the-demo)
+  - [Load testing](#load-testing)
 - [OpenTelemetry / SigNoz](#opentelemetry--signoz)
 - [Known limitations](#known-limitations)
 
@@ -286,6 +287,16 @@ It applies a **drop-newest** policy. `EventQueue.offerEvent`/`offerRequestEnd` u
 sacrifices completeness to protect application latency. This is the concrete implementation of
 "graceful degradation" / "overhead must not correlate with the critical path."
 
+What a drop costs:
+- **A dropped query** leaves its request under-counted. A detector with a high threshold misses
+  first: in the load test below, TRANSACTION_SPAN_ANOMALY (50 statements) fell far more than
+  BULK_INSTEAD_OF_BATCH (10).
+- **A dropped end marker** leaves the request's window in `Correlator`. It is never analyzed, and
+  it is evicted after 5 minutes idle (counted in `sqlanalyzer.requests.evicted`).
+
+With the defaults the queue almost never fills: the workers only do map and deque inserts per
+event, which is much faster than the database can produce events. See [Load testing](#load-testing).
+
 ### Is this a priority queue? Is it in memory only?
 
 No, it is **not** a priority queue — it is a plain **FIFO `ArrayBlockingQueue`**; all events are
@@ -373,12 +384,72 @@ To generate continuous traffic instead, run `demoTraffic` while the demo is up:
 ./gradlew demoTraffic -Pseconds=60 -Prps=20 # optional: -PbaseUrl=http://localhost:8080
 ```
 
-The rate rises and falls in a wave. About 70% of the requests go to the healthy endpoint
-`GET /api/demo/orders/{id}`, the rest to the anti-patterns above, and `/import` runs every 10 seconds.
-At the end it prints requests, errors and p95 latency per endpoint.
+The rate rises and falls in a wave. 64% of the requests go to the healthy endpoint
+`GET /api/demo/orders/{id}`, the rest to the anti-patterns above. 6% are
+`POST /import?count=60&rollback=true`, which runs its 60 INSERTs and then rolls back, so the
+products table does not grow however long the tool runs. At the end it prints requests, errors and
+latency per endpoint, and what the analyzer did meanwhile (from `/actuator/metrics`). For load
+scenarios, see [Load testing](#load-testing).
 
 Detection is asynchronous and request-scoped detectors fire only when a request **finishes**, so
 allow a moment after the calls before reading `/reports`.
+
+### Load testing
+
+`demoTraffic` has load scenarios, chosen with `-Pscenario`:
+
+| Scenario | What it does | Defaults |
+|---|---|---|
+| `mix` | the wave above, at `-Prps` | 300 s, 10 req/s |
+| `burst` | `-Pconcurrency` clients, each sending its next request as soon as the last is answered | 60 s, 100 clients |
+| `spike` | `burst` for 10 s, then 20 s idle, repeated | 120 s, 100 clients |
+| `flood` | clients on `GET /api/demo/flood?queries=N`, which runs N lookups in one request | 60 s, 100 clients, 2000 queries |
+| `slow` | `mix` plus 10% `GET /api/demo/slow?ms=600` (a `pg_sleep` query) | 300 s, 10 req/s |
+
+```bash
+./gradlew demoTraffic -Pscenario=burst -Pconcurrency=200 -Pseconds=60
+./gradlew demoTraffic -Pscenario=flood -Pconcurrency=50 -Pqueries=2000
+```
+
+With the default settings the analyzer is not the bottleneck. On a laptop with the
+Testcontainers PostgreSQL:
+
+| Run | Result |
+|---|---|
+| `burst`, 200 clients, 60 s | 1,186 req/s, 430,024 events, 0 dropped, every request that reached the app analyzed |
+| `flood`, 50 clients, 2000 queries | about 17,700 events/s, 0 dropped |
+
+The 10-connection pool is the limit there, not the two workers. `slow` shows the database side:
+LONG_RUNNING_QUERY appears within 30 s. At `-Prps=150` the sleeping queries hold the whole pool, and
+the p95 of the healthy endpoint rises from about 4 ms to about 450 ms: the database got slow, not the
+analyzer.
+
+To see what overload costs, add the `stress` profile
+(`src/test/resources/application-stress.properties`). It shrinks the queue to 2,000, uses one worker,
+and adds a demo-only detector (`StressAnalysisDelay`) that sleeps 5 ms per analyzed request, so the
+workers become slower than the demo:
+
+```bash
+SPRING_PROFILES_ACTIVE=signoz,stress ./gradlew bootTestRun
+# PowerShell: $env:SPRING_PROFILES_ACTIVE='signoz,stress'; .\gradlew.bat bootTestRun
+./gradlew demoTraffic -Pscenario=burst -Pconcurrency=100 -Pseconds=60
+```
+
+| Run (`stress`) | Result |
+|---|---|
+| `burst`, 100 clients, 60 s | 1,221 req/s, 461,685 events dropped, 3,963 of 73,370 requests analyzed, average queue wait 2.5 s, 0 HTTP errors |
+| `spike`, 100 clients, 90 s | 221,756 dropped, average queue wait 2.4 s |
+
+The request rate is the same as without `stress`: the requests did not get slower, the analysis
+just became incomplete. About 5 minutes later `sqlanalyzer.requests.evicted` rises for the requests
+whose end marker was dropped. The "SQL Analyzer" dashboard shows all of this: dropped events,
+analysis lag, events processed, requests analyzed vs evicted, and JVM heap.
+
+Two things to keep in mind when reading the numbers:
+- Under heavy load, memory goes to `Aggregator` (every sample for 60 to 90 s) and to open request
+  windows in `Correlator`, not to the queue, which is bounded.
+- Client errors under very high concurrency (for example `IOException`) come from the client
+  machine's connections; the tool prints their kind. They are not analyzer errors.
 
 To verify the library build and run the test suite:
 
@@ -404,6 +475,16 @@ JOIN FETCH") still comes from the analyzer. The library depends on `opentelemetr
 | `sqlanalyzer.detections` | counter | `type` (e.g. `n_plus_one`), `severity` (`high`/`medium`/`low`) |
 | `sqlanalyzer.queue.size` | gauge | — |
 | `sqlanalyzer.queue.dropped` | counter | — |
+| `sqlanalyzer.analysis.lag` | timer (histogram) | — |
+| `sqlanalyzer.requests.analyzed` | counter | — |
+| `sqlanalyzer.requests.evicted` | counter | — |
+
+`sqlanalyzer.analysis.lag` is the time from capturing a query on the request thread to a worker
+processing it: the queue wait. Its count is the number of events processed. `requests.analyzed`
+counts request windows handed to the detectors; `requests.evicted` counts windows discarded
+unanalyzed after 5 minutes idle. All three are recorded on the workers, never on the request thread.
+`queue.size` is read only at each export (10 s in the demo), so a short spike can fall between two
+reads; the lag shows it reliably.
 
 Every detection is counted: sampled or not, and also when its recommendation is suppressed as a
 duplicate. A slow query counts once per 30s aggregate pass, not once per execution. Tags are
@@ -484,7 +565,8 @@ Identical findings are de-duplicated for 60s, so repeat calls within a minute ad
 metric still counts them.
 
 For charts, import the ready-made dashboard `docs/signoz/sqlanalyzer-dashboard.json` (in SigNoz:
-Dashboards → New dashboard → Import JSON) and run `./gradlew demoTraffic`.
+Dashboards → New dashboard → Import JSON) and run `./gradlew demoTraffic`. Use the load scenarios
+in [Load testing](#load-testing) to fill the analyzer panels (lag, drops, evictions, heap).
 
 Without the profile, OTLP metric export is off (`management.otlp.metrics.export.enabled=false` in
 the test `application.properties`) and no trace exporter is configured, so tests and CI never call out.

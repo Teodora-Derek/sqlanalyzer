@@ -15,7 +15,9 @@ Use `gradlew.bat` instead of `./gradlew` outside a POSIX shell.
 - Single test method: `./gradlew test --tests "*DetectorsTest.methodName"`.
 - No lint/format task is configured; `build` is the only gate.
 - `./gradlew bootTestRun` — demo app on :8080, needs Docker (`bootRun` and `bootJar` don't apply).
-- `./gradlew demoTraffic -Pseconds=300 -Prps=10` — traffic mix against a running demo.
+- `./gradlew demoTraffic -Pscenario=mix -Pseconds=300 -Prps=10` — traffic against a running demo.
+  Scenarios: `mix`, `burst`, `spike`, `flood`, `slow` (also `-Pconcurrency`, `-Pqueries`).
+  Add the `stress` profile to the demo to make the analyzer slower than the demo and reproduce drops.
 - CI (`.github/workflows/gradle-ci.yml`) runs `./gradlew build` on JDK 21.
 
 ## Layout
@@ -43,7 +45,8 @@ Use `gradlew.bat` instead of `./gradlew` outside a POSIX shell.
   request's first one to the `Recommendation`, and the OTel sink emits a child span of that request.
 - Output:
   - `/api/v1/sqlanalyzer/reports` and `/summary`
-  - Micrometer metrics: `sqlanalyzer.detections{type,severity}`
+  - Micrometer metrics: `sqlanalyzer.detections{type,severity}`; analyzer load: `sqlanalyzer.queue.size`,
+    `.queue.dropped`, `.analysis.lag` (queue wait), `.requests.analyzed`, `.requests.evicted`
   - `sqlanalyzer.recommendation` spans
   - custom `ReportSink` beans
 - Demo profile `signoz` (`src/test/resources/application-signoz.properties`) exports OTLP to

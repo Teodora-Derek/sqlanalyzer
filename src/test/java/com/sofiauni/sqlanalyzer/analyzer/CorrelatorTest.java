@@ -67,4 +67,22 @@ class CorrelatorTest {
 
         assertThat(analyzed).isEmpty();
     }
+
+    @Test
+    void onRequestEndReportsWhetherAWindowWasAnalyzed() {
+        subject.onEvent(event("present"));
+
+        assertThat(subject.onRequestEnd("present")).isTrue();
+        assertThat(subject.onRequestEnd("present")).isFalse();
+        assertThat(subject.onRequestEnd("never-seen")).isFalse();
+    }
+
+    @Test
+    void evictionReturnsTheNumberOfDiscardedWindows() {
+        subject.onEvent(event("a"));
+        subject.onEvent(event("b"));
+
+        assertThat(subject.evictIdleSince(System.currentTimeMillis() - MINUTE_MS)).isZero();
+        assertThat(subject.evictIdleSince(System.currentTimeMillis() + MINUTE_MS)).isEqualTo(2);
+    }
 }
