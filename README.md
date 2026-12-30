@@ -16,6 +16,7 @@ A consumer adds the dependency and the analyzer transparently wraps the applicat
 
 ## Table of contents
 
+- [Use it in your application](#use-it-in-your-application)
 - [The one-sentence version](#the-one-sentence-version)
 - [Phase 1: Startup wiring](#phase-1-startup-wiring-what-gets-created)
 - [Phase 2: Runtime flow](#phase-2-runtime-flow-what-happens-per-request)
@@ -27,6 +28,38 @@ A consumer adds the dependency and the analyzer transparently wraps the applicat
   - [Load testing](#load-testing)
 - [OpenTelemetry / SigNoz](#opentelemetry--signoz)
 - [Known limitations](#known-limitations)
+
+---
+
+## Use it in your application
+
+The repository has two Gradle modules: `sqlanalyzer` is the library, `sqlanalyzer-demo` is a normal
+Spring Boot application that uses it.
+
+The library is not published online. Install it in the local Maven repository (`~/.m2`) of your machine:
+
+```bash
+./gradlew publishToMavenLocal
+```
+
+Then add it to your Spring Boot 3.5 / Java 21 application:
+
+```gradle
+repositories {
+    mavenLocal()
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'com.sofiauni:sqlanalyzer:0.0.1-SNAPSHOT'
+}
+```
+
+That is all: no imports and no annotations. At startup the log shows `AnalysisDispatcher started`, and in
+a web application the findings are at `/api/v1/sqlanalyzer/reports`. After changing the library, run
+`publishToMavenLocal` again.
+
+Do not copy only the jar into the application: its dependency `datasource-proxy` would be missing.
 
 ---
 
@@ -49,7 +82,7 @@ The library is discovered purely through Spring Boot auto-configuration — no `
 code. Boot reads:
 
 ```
-src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
+sqlanalyzer/src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
 ```
 
 which activates four configuration classes:
@@ -346,8 +379,9 @@ be normal in another*.
 
 ## Running the demo
 
-The demo (a catalog/orders app deliberately seeded with anti-patterns) lives under `src/test` and is
-**not** shipped with the library. It boots a throwaway PostgreSQL via Testcontainers, so Docker /
+The demo (a catalog/orders app deliberately seeded with anti-patterns) is the separate module
+`sqlanalyzer-demo`. It depends on the library jar like any other consumer, and it is **not** shipped
+with the library. `bootTestRun` boots a throwaway PostgreSQL via Testcontainers, so Docker /
 Colima must be running.
 
 ```bash
@@ -355,9 +389,10 @@ cd sqlanalyzer
 ./gradlew bootTestRun        # starts on http://localhost:8080
 ```
 
-> `./gradlew bootRun` will NOT work — this is a library, so there is no `main` class in `src/main`.
-> `bootTestRun` is pinned (in `build.gradle`) to `TestSqlanalyzerApplication`, which boots
-> `DemoApplication` + Testcontainers PostgreSQL.
+> `bootTestRun` starts `TestSqlanalyzerApplication`: `DemoApplication` plus a Testcontainers PostgreSQL.
+> `./gradlew bootRun` starts `DemoApplication` alone, without Docker, on your own PostgreSQL: set
+> `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME` and `SPRING_DATASOURCE_PASSWORD`. Use a database
+> only for the demo, because it drops and recreates its tables (`ddl-auto=create-drop`).
 
 In a second terminal, trigger the anti-patterns and read the findings:
 
@@ -425,7 +460,7 @@ the p95 of the healthy endpoint rises from about 4 ms to about 450 ms: the datab
 analyzer.
 
 To see what overload costs, add the `stress` profile
-(`src/test/resources/application-stress.properties`). It shrinks the queue to 2,000, uses one worker,
+(`sqlanalyzer-demo/src/main/resources/application-stress.properties`). It shrinks the queue to 2,000, uses one worker,
 and adds a demo-only detector (`StressAnalysisDelay`) that sleeps 5 ms per analyzed request, so the
 workers become slower than the demo:
 
@@ -454,7 +489,8 @@ Two things to keep in mind when reading the numbers:
 To verify the library build and run the test suite:
 
 ```bash
-./gradlew build        # compiles the library jar + runs unit + integration tests (needs Docker)
+./gradlew build               # both modules: jars + unit + integration tests (needs Docker)
+./gradlew :sqlanalyzer:build  # only the library jar and its unit tests (no Docker)
 ```
 
 ---
@@ -545,7 +581,7 @@ not Docker Desktop (ClickHouse Keeper can crash under Docker Desktop). Install i
 `foundryctl` installer from the SigNoz docs. In this setup the UI is moved to **:3301**, because the
 demo app uses 8080. OTLP listens on :4317 (gRPC) and :4318 (HTTP).
 
-Run the demo with the `signoz` profile (`src/test/resources/application-signoz.properties`), which
+Run the demo with the `signoz` profile (`sqlanalyzer-demo/src/main/resources/application-signoz.properties`), which
 samples every request and exports traces and metrics (10s step) to `localhost:4318`:
 
 ```bash
@@ -569,7 +605,7 @@ Dashboards → New dashboard → Import JSON) and run `./gradlew demoTraffic`. U
 in [Load testing](#load-testing) to fill the analyzer panels (lag, drops, evictions, heap).
 
 Without the profile, OTLP metric export is off (`management.otlp.metrics.export.enabled=false` in
-the test `application.properties`) and no trace exporter is configured, so tests and CI never call out.
+the demo's `application.properties`) and no trace exporter is configured, so tests and CI never call out.
 
 ### Querying with the SigNoz MCP server
 
