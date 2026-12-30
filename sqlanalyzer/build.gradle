@@ -3,6 +3,7 @@ import org.springframework.boot.gradle.plugin.SpringBootPlugin
 // The library. The Spring Boot plugin is not applied: it packages applications. Only its BOM is used.
 plugins {
 	id 'java-library'
+	id 'maven-publish'
 	id 'io.spring.dependency-management'
 }
 
@@ -10,6 +11,10 @@ dependencyManagement {
 	imports {
 		mavenBom SpringBootPlugin.BOM_COORDINATES
 	}
+}
+
+java {
+	withSourcesJar()
 }
 
 // The Spring Boot plugin would set these.
@@ -36,4 +41,23 @@ dependencies {
 	testImplementation 'io.micrometer:micrometer-core'
 	testImplementation 'io.opentelemetry:opentelemetry-sdk-testing'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// ./gradlew publishToMavenLocal installs the library in ~/.m2, for other applications on this machine.
+// No remote repository is configured on purpose: the library is not published online.
+publishing {
+	publications {
+		mavenJava(MavenPublication) {
+			from components.java
+			// Write the resolved versions: the dependencies above get theirs from the Spring Boot BOM.
+			versionMapping {
+				usage('java-api') {
+					fromResolutionOf('runtimeClasspath')
+				}
+				usage('java-runtime') {
+					fromResolutionResult()
+				}
+			}
+		}
+	}
 }
