@@ -1,1 +1,4 @@
-rootProject.name = 'sqlanalyzer'
+rootProject.name = 'sqlanalyzer-parent'
+
+include 'sqlanalyzer'       // the library
+include 'sqlanalyzer-demo'  // an application that uses the library, never shipped
