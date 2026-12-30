@@ -1,12 +1,12 @@
-package com.sofiauni.sqlanalyzer.demo;
+package com.sofiauni.demo;
 
-import com.sofiauni.sqlanalyzer.demo.model.Customer;
-import com.sofiauni.sqlanalyzer.demo.model.Order;
-import com.sofiauni.sqlanalyzer.demo.model.OrderItem;
-import com.sofiauni.sqlanalyzer.demo.model.Product;
-import com.sofiauni.sqlanalyzer.demo.repository.CustomerRepository;
-import com.sofiauni.sqlanalyzer.demo.repository.OrderRepository;
-import com.sofiauni.sqlanalyzer.demo.repository.ProductRepository;
+import com.sofiauni.demo.model.Customer;
+import com.sofiauni.demo.model.Order;
+import com.sofiauni.demo.model.OrderItem;
+import com.sofiauni.demo.model.Product;
+import com.sofiauni.demo.repository.CustomerRepository;
+import com.sofiauni.demo.repository.OrderRepository;
+import com.sofiauni.demo.repository.ProductRepository;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.stereotype.Component;

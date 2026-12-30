@@ -1,4 +1,4 @@
-package com.sofiauni.sqlanalyzer.demo.traffic;
+package com.sofiauni.demo.traffic;
 
 import java.net.http.HttpClient;
 import java.time.Duration;

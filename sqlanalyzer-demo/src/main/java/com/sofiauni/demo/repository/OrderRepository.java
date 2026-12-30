@@ -1,6 +1,6 @@
-package com.sofiauni.sqlanalyzer.demo.repository;
+package com.sofiauni.demo.repository;
 
-import com.sofiauni.sqlanalyzer.demo.model.Order;
+import com.sofiauni.demo.model.Order;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 

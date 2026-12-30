@@ -1,6 +1,6 @@
-package com.sofiauni.sqlanalyzer.demo.repository;
+package com.sofiauni.demo.repository;
 
-import com.sofiauni.sqlanalyzer.demo.model.Customer;
+import com.sofiauni.demo.model.Customer;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface CustomerRepository extends JpaRepository<Customer, Long> {

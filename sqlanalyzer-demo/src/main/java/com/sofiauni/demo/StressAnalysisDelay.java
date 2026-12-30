@@ -1,4 +1,4 @@
-package com.sofiauni.sqlanalyzer.demo;
+package com.sofiauni.demo;
 
 import com.sofiauni.sqlanalyzer.analyzer.detection.RequestScopedDetector;
 import com.sofiauni.sqlanalyzer.analyzer.model.Detection;

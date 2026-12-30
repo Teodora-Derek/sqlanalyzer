@@ -1,4 +1,4 @@
-package com.sofiauni.sqlanalyzer.demo.traffic;
+package com.sofiauni.demo.traffic;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

@@ -1,4 +1,4 @@
-package com.sofiauni.sqlanalyzer;
+package com.sofiauni.demo;
 
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;

@@ -27,7 +27,7 @@ dependencies {
 
 // Run the demo with a Testcontainers-managed PostgreSQL via: ./gradlew bootTestRun
 tasks.named('bootTestRun') {
-	mainClass = 'com.sofiauni.sqlanalyzer.TestSqlanalyzerApplication'
+	mainClass = 'com.sofiauni.demo.TestSqlanalyzerApplication'
 }
 
 // Generate traffic against a running demo: ./gradlew demoTraffic -Pscenario=burst -Pseconds=60
@@ -37,7 +37,7 @@ tasks.register('demoTraffic', JavaExec) {
 	description = 'Sends load to the running demo app (-Pscenario, -Pseconds, -Prps, -Pconcurrency, -Pqueries, -PbaseUrl).'
 	classpath = sourceSets.test.runtimeClasspath
 	javaLauncher = javaToolchains.launcherFor(java.toolchain)
-	mainClass = 'com.sofiauni.sqlanalyzer.demo.traffic.DemoTraffic'
+	mainClass = 'com.sofiauni.demo.traffic.DemoTraffic'
 	args(['scenario', 'seconds', 'rps', 'concurrency', 'queries', 'baseUrl']
 			.findAll { project.hasProperty(it) }
 			.collect { "${it}=${project.property(it)}" })

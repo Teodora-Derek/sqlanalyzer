@@ -1,4 +1,4 @@
-package com.sofiauni.sqlanalyzer.demo.traffic;
+package com.sofiauni.demo.traffic;
 
 import java.io.IOException;
 import java.net.URI;

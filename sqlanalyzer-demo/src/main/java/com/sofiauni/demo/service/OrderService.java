@@ -1,7 +1,7 @@
-package com.sofiauni.sqlanalyzer.demo.service;
+package com.sofiauni.demo.service;
 
-import com.sofiauni.sqlanalyzer.demo.model.Order;
-import com.sofiauni.sqlanalyzer.demo.repository.OrderRepository;
+import com.sofiauni.demo.model.Order;
+import com.sofiauni.demo.repository.OrderRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 

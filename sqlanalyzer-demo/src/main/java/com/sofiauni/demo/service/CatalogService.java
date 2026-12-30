@@ -1,7 +1,7 @@
-package com.sofiauni.sqlanalyzer.demo.service;
+package com.sofiauni.demo.service;
 
-import com.sofiauni.sqlanalyzer.demo.model.Product;
-import com.sofiauni.sqlanalyzer.demo.repository.ProductRepository;
+import com.sofiauni.demo.model.Product;
+import com.sofiauni.demo.repository.ProductRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;

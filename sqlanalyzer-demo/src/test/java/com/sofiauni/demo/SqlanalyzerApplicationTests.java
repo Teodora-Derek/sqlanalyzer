@@ -1,8 +1,7 @@
-package com.sofiauni.sqlanalyzer;
+package com.sofiauni.demo;
 
 import com.sofiauni.sqlanalyzer.analyzer.model.DetectionType;
 import com.sofiauni.sqlanalyzer.analyzer.report.ReportStore;
-import com.sofiauni.sqlanalyzer.demo.DemoApplication;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;

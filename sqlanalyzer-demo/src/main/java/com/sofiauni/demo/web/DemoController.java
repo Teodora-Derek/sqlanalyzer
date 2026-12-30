@@ -1,8 +1,8 @@
-package com.sofiauni.sqlanalyzer.demo.web;
+package com.sofiauni.demo.web;
 
-import com.sofiauni.sqlanalyzer.demo.service.CatalogService;
-import com.sofiauni.sqlanalyzer.demo.service.LoadService;
-import com.sofiauni.sqlanalyzer.demo.service.OrderService;
+import com.sofiauni.demo.service.CatalogService;
+import com.sofiauni.demo.service.LoadService;
+import com.sofiauni.demo.service.OrderService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -16,7 +16,7 @@ import java.util.Map;
 
 /**
  * Demo endpoints, each deliberately exercising one inefficient access pattern so the analyzer has
- * something to detect, except the healthy {@code GET /orders/{id}}. This controller is part of the test harness and is not shipped with the library.
+ * something to detect, except the healthy {@code GET /orders/{id}}. It is not shipped with the library.
  */
 @RestController
 @RequestMapping("/api/demo")

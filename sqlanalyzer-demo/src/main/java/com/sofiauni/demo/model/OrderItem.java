@@ -1,4 +1,4 @@
-package com.sofiauni.sqlanalyzer.demo.model;
+package com.sofiauni.demo.model;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;

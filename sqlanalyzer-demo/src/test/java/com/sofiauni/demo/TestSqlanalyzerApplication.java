@@ -1,6 +1,5 @@
-package com.sofiauni.sqlanalyzer;
+package com.sofiauni.demo;
 
-import com.sofiauni.sqlanalyzer.demo.DemoApplication;
 import org.springframework.boot.SpringApplication;
 
 public class TestSqlanalyzerApplication {
