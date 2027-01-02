@@ -1,83 +1,25 @@
+// Shared by both modules. The root project itself has no code.
 plugins {
-	id 'java'
-	id 'java-library'
-	id 'org.springframework.boot' version '3.5.14'
-	id 'io.spring.dependency-management' version '1.1.7'
+	id 'org.springframework.boot' version '3.5.14' apply false
+	id 'io.spring.dependency-management' version '1.1.7' apply false
 }
 
-group = 'com.sofiauni'
-version = '0.0.1-SNAPSHOT'
+subprojects {
+	group = 'com.sofiauni'
+	version = '0.0.1-SNAPSHOT'
 
-java {
-	toolchain {
-		languageVersion = JavaLanguageVersion.of(21)
+	repositories {
+		mavenCentral()
 	}
-}
 
-repositories {
-	mavenCentral()
-}
-
-tasks.named('bootJar') {
-	enabled = false
-}
-
-tasks.named('jar') {
-	enabled = true
-	archiveClassifier = ''
-}
-
-dependencies {
-	// --- shipped (library) ---
-	api 'net.ttddyy:datasource-proxy:1.10'
-	implementation 'org.springframework.boot:spring-boot-autoconfigure'
-	implementation 'org.slf4j:slf4j-api'
-	compileOnly 'org.springframework:spring-web'
-	compileOnly 'jakarta.servlet:jakarta.servlet-api'
-	compileOnly 'io.micrometer:micrometer-core'
-	compileOnly 'io.opentelemetry:opentelemetry-api'
-	compileOnly 'org.projectlombok:lombok'
-	annotationProcessor 'org.springframework.boot:spring-boot-configuration-processor'
-	annotationProcessor 'org.projectlombok:lombok'
-
-	// --- demo + tests (not shipped) ---
-	testImplementation 'org.springframework.boot:spring-boot-starter-web'
-	testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa'
-	testImplementation 'org.springframework.boot:spring-boot-starter-actuator'
-	testImplementation 'io.micrometer:micrometer-core'
-	// demo OTel export to SigNoz (profile "signoz") + OTel test support
-	testImplementation 'io.micrometer:micrometer-tracing-bridge-otel'
-	testImplementation 'io.opentelemetry:opentelemetry-exporter-otlp'
-	testImplementation 'io.micrometer:micrometer-registry-otlp'
-	testImplementation 'io.opentelemetry:opentelemetry-sdk-testing'
-	testRuntimeOnly 'org.postgresql:postgresql'
-	testImplementation 'org.springframework.boot:spring-boot-starter-test'
-	testImplementation 'org.springframework.boot:spring-boot-testcontainers'
-	testImplementation 'org.testcontainers:junit-jupiter'
-	testImplementation 'org.testcontainers:postgresql'
-	testCompileOnly 'org.projectlombok:lombok'
-	testAnnotationProcessor 'org.projectlombok:lombok'
-	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-}
-
-tasks.named('test') {
-	useJUnitPlatform()
-}
-
-// Run the demo (src/test) with a Testcontainers-managed PostgreSQL via: ./gradlew bootTestRun
-tasks.named('bootTestRun') {
-	mainClass = 'com.sofiauni.sqlanalyzer.TestSqlanalyzerApplication'
-}
-
-// Generate traffic against a running demo: ./gradlew demoTraffic -Pscenario=burst -Pseconds=60
-// Scenarios: mix (default), burst, spike, flood, slow. See DemoTraffic's Javadoc for the defaults.
-tasks.register('demoTraffic', JavaExec) {
-	group = 'application'
-	description = 'Sends load to the running demo app (-Pscenario, -Pseconds, -Prps, -Pconcurrency, -Pqueries, -PbaseUrl).'
-	classpath = sourceSets.test.runtimeClasspath
-	javaLauncher = javaToolchains.launcherFor(java.toolchain)
-	mainClass = 'com.sofiauni.sqlanalyzer.demo.traffic.DemoTraffic'
-	args(['scenario', 'seconds', 'rps', 'concurrency', 'queries', 'baseUrl']
-			.findAll { project.hasProperty(it) }
-			.collect { "${it}=${project.property(it)}" })
+	plugins.withId('java') {
+		java {
+			toolchain {
+				languageVersion = JavaLanguageVersion.of(21)
+			}
+		}
+		tasks.named('test') {
+			useJUnitPlatform()
+		}
+	}
 }

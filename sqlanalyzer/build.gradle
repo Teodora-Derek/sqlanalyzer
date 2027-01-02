@@ -1,0 +1,63 @@
+import org.springframework.boot.gradle.plugin.SpringBootPlugin
+
+// The library. The Spring Boot plugin is not applied: it packages applications. Only its BOM is used.
+plugins {
+	id 'java-library'
+	id 'maven-publish'
+	id 'io.spring.dependency-management'
+}
+
+dependencyManagement {
+	imports {
+		mavenBom SpringBootPlugin.BOM_COORDINATES
+	}
+}
+
+java {
+	withSourcesJar()
+}
+
+// The Spring Boot plugin would set these.
+tasks.withType(JavaCompile).configureEach {
+	options.encoding = 'UTF-8'
+	options.compilerArgs.add('-parameters')
+}
+
+dependencies {
+	// --- shipped ---
+	api 'net.ttddyy:datasource-proxy:1.10'
+	implementation 'org.springframework.boot:spring-boot-autoconfigure'
+	implementation 'org.slf4j:slf4j-api'
+	// optional: used only when the consumer has them
+	compileOnly 'org.springframework:spring-web'
+	compileOnly 'jakarta.servlet:jakarta.servlet-api'
+	compileOnly 'io.micrometer:micrometer-core'
+	compileOnly 'io.opentelemetry:opentelemetry-api'
+	annotationProcessor 'org.springframework.boot:spring-boot-configuration-processor'
+
+	// --- tests (no Docker needed) ---
+	testImplementation 'org.springframework.boot:spring-boot-starter-test'
+	testImplementation 'org.springframework.boot:spring-boot-starter-web'
+	testImplementation 'io.micrometer:micrometer-core'
+	testImplementation 'io.opentelemetry:opentelemetry-sdk-testing'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// ./gradlew publishToMavenLocal installs the library in ~/.m2, for other applications on this machine.
+// No remote repository is configured on purpose: the library is not published online.
+publishing {
+	publications {
+		mavenJava(MavenPublication) {
+			from components.java
+			// Write the resolved versions: the dependencies above get theirs from the Spring Boot BOM.
+			versionMapping {
+				usage('java-api') {
+					fromResolutionOf('runtimeClasspath')
+				}
+				usage('java-runtime') {
+					fromResolutionResult()
+				}
+			}
+		}
+	}
+}

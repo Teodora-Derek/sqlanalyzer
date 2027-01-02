@@ -1,0 +1,44 @@
+// A normal Spring Boot application that uses the library the way a real consumer does.
+plugins {
+	id 'java'
+	id 'org.springframework.boot'
+	id 'io.spring.dependency-management'
+}
+
+dependencies {
+	// Outside this repository: implementation 'com.sofiauni:sqlanalyzer:0.0.1-SNAPSHOT'
+	implementation project(':sqlanalyzer')
+
+	implementation 'org.springframework.boot:spring-boot-starter-web'
+	implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	runtimeOnly 'org.postgresql:postgresql'
+	// OTel export to SigNoz (profile "signoz")
+	implementation 'io.micrometer:micrometer-tracing-bridge-otel'
+	implementation 'io.opentelemetry:opentelemetry-exporter-otlp'
+	implementation 'io.micrometer:micrometer-registry-otlp'
+
+	testImplementation 'org.springframework.boot:spring-boot-starter-test'
+	testImplementation 'org.springframework.boot:spring-boot-testcontainers'
+	testImplementation 'org.testcontainers:junit-jupiter'
+	testImplementation 'org.testcontainers:postgresql'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// Run the demo with a Testcontainers-managed PostgreSQL via: ./gradlew bootTestRun
+tasks.named('bootTestRun') {
+	mainClass = 'com.sofiauni.demo.TestSqlanalyzerApplication'
+}
+
+// Generate traffic against a running demo: ./gradlew demoTraffic -Pscenario=burst -Pseconds=60
+// Scenarios: mix (default), burst, spike, flood, slow. See DemoTraffic's Javadoc for the defaults.
+tasks.register('demoTraffic', JavaExec) {
+	group = 'application'
+	description = 'Sends load to the running demo app (-Pscenario, -Pseconds, -Prps, -Pconcurrency, -Pqueries, -PbaseUrl).'
+	classpath = sourceSets.test.runtimeClasspath
+	javaLauncher = javaToolchains.launcherFor(java.toolchain)
+	mainClass = 'com.sofiauni.demo.traffic.DemoTraffic'
+	args(['scenario', 'seconds', 'rps', 'concurrency', 'queries', 'baseUrl']
+			.findAll { project.hasProperty(it) }
+			.collect { "${it}=${project.property(it)}" })
+}
