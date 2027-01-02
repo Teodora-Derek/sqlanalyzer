@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
 
 import java.time.Duration;
 import java.util.Map;
@@ -42,5 +43,13 @@ class SqlanalyzerApplicationTests {
 					DetectionType.BULK_INSTEAD_OF_BATCH,
 					DetectionType.TRANSACTION_SPAN_ANOMALY);
 		});
+	}
+
+	@Test
+	void exposesTheReportEndpointTheDemoOptsInTo() {
+		assertThat(restTemplate.getForEntity("/api/v1/sqlanalyzer/reports", String.class).getStatusCode())
+				.isEqualTo(HttpStatus.OK);
+		assertThat(restTemplate.getForEntity("/api/v1/sqlanalyzer/summary", String.class).getStatusCode())
+				.isEqualTo(HttpStatus.OK);
 	}
 }
