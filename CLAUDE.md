@@ -53,7 +53,8 @@ Use `gradlew.bat` instead of `./gradlew` outside a POSIX shell.
 - `EventCollector` captures the trace context with `requestId`. `DetectionEngine` passes the
   request's first one to the `Recommendation`, and the OTel sink emits a child span of that request.
 - Output:
-  - `/api/v1/sqlanalyzer/reports` and `/summary`
+  - `/api/v1/sqlanalyzer/reports` and `/summary`: no login, so off unless `sqlanalyzer.report.endpoint-enabled=true`
+    (the demo sets it)
   - Micrometer metrics: `sqlanalyzer.detections{type,severity}`; analyzer load: `sqlanalyzer.queue.size`,
     `.queue.dropped`, `.analysis.lag` (queue wait), `.requests.analyzed`, `.requests.evicted`
   - `sqlanalyzer.recommendation` spans

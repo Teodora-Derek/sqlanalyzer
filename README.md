@@ -55,9 +55,23 @@ dependencies {
 }
 ```
 
-That is all: no imports and no annotations. At startup the log shows `AnalysisDispatcher started`, and in
-a web application the findings are at `/api/v1/sqlanalyzer/reports`. After changing the library, run
-`publishToMavenLocal` again.
+That is all: no imports and no annotations. At startup the log shows `AnalysisDispatcher started`. After
+changing the library, run `publishToMavenLocal` again.
+
+In a web application the findings can also be read over HTTP, at `/api/v1/sqlanalyzer/reports` and
+`/summary`. These endpoints are **off by default**. To turn them on:
+
+```properties
+sqlanalyzer.report.endpoint-enabled=true
+```
+
+> **The endpoints have no login of their own**, and the reports contain SQL with table and column names.
+> Plain string and number literals are replaced with `?`, but other values, such as dollar-quoted strings
+> or text in SQL comments, can still appear. Before you enable them in an application that others can
+> reach, protect `/api/v1/sqlanalyzer/**`, for example with Spring Security or a network rule.
+>
+> They used to be on by default. An application that already uses them must add the line above;
+> without it they return 404.
 
 Do not copy only the jar into the application: its dependency `datasource-proxy` would be missing.
 
@@ -92,7 +106,7 @@ which activates four configuration classes:
 | `SqlAnalyzerMetricsConfiguration` | Micrometer on classpath | `AnalyzerMetrics` (Micrometer-backed if a `MeterRegistry` bean exists, otherwise no-op) |
 | `SqlAnalyzerOpenTelemetryConfiguration` | `opentelemetry-api` on classpath, `sqlanalyzer.otel.enabled=true` (default) | `OpenTelemetryTraceContextCapture` and `OpenTelemetryReportSink` (see [OpenTelemetry / SigNoz](#opentelemetry--signoz)) |
 | `SqlAnalyzerAutoConfiguration` | `sqlanalyzer.enabled=true` (default) | The whole pipeline: `SqlNormalizer`, `EventQueue`, a no-op `TraceContextCapture` fallback, `EventCollector`, `QueryEventListener`, `Aggregator`, the 7 detectors, `ReportStore`, `RecommendationEngine` (fed every `ReportSink` bean), `DetectionEngine`, `Correlator`, `AnalysisDispatcher`, and the `DataSourceProxyBeanPostProcessor` |
-| `SqlAnalyzerWebAutoConfiguration` | Servlet web app | `RequestCorrelationFilter` (highest precedence) and `ReportController` |
+| `SqlAnalyzerWebAutoConfiguration` | Servlet web app | `RequestCorrelationFilter` (highest precedence) and, only with `sqlanalyzer.report.endpoint-enabled=true`, `ReportController` |
 
 Two wiring details matter most:
 
@@ -148,7 +162,8 @@ A single HTTP request crosses two threading worlds — the **hot path** (request
    in the metric → dedup (the same finding is reported at most once per 60s) → map `DetectionType` to
    advice → build a `Recommendation` → write to `ReportStore` and every `ReportSink` bean.
    Request-scoped recommendations carry the request's trace context.
-10. **Read-out.** `ReportController` exposes the store at `/api/v1/sqlanalyzer/reports` and `/summary`.
+10. **Read-out.** If `sqlanalyzer.report.endpoint-enabled=true`, `ReportController` exposes the store at
+    `/api/v1/sqlanalyzer/reports` and `/summary`.
 
 ---
 
@@ -230,7 +245,7 @@ export/observation channels:
    exported as a span inside the offending request's trace (see
    [OpenTelemetry / SigNoz](#opentelemetry--signoz)).
 4. **`ReportController`** — read-only HTTP endpoints (`/api/v1/sqlanalyzer/reports`, `/summary`)
-   for ad-hoc inspection.
+   for ad-hoc inspection. Off by default, see [Use it in your application](#use-it-in-your-application).
 
 ### How do reports and recommendations get stored, and where?
 
@@ -369,7 +384,7 @@ All properties are optional and have sensible defaults. Prefix: `sqlanalyzer`.
 | `sqlanalyzer.detectors.bulk-threshold` | `10` | Identical INSERT/UPDATE within one request |
 | `sqlanalyzer.detectors.transaction-span-threshold` | `50` | Statements within one transaction |
 | `sqlanalyzer.report.capacity` | `500` | Max recommendations kept in the in-memory store |
-| `sqlanalyzer.report.endpoint-enabled` | `true` | Expose the read-only report controller (web apps only) |
+| `sqlanalyzer.report.endpoint-enabled` | `false` | Expose the read-only report controller (web apps only). It has no login: protect it before enabling |
 | `sqlanalyzer.otel.enabled` | `true` | Capture trace context and export recommendations as OpenTelemetry spans (only with `opentelemetry-api` on the classpath) |
 
 Thresholds are per-application because, as the method notes, *what is an anomaly in one service may
@@ -541,8 +556,8 @@ recommendation:
 The span is a **child of the request's server span**, so it shows up in that request's trace
 waterfall. Because analysis runs after the request has finished, the trace context is captured on
 the request thread with each query (a `ThreadLocal` read, like `requestId`) and carried to the
-worker. The `/api/v1/sqlanalyzer/reports` JSON includes the same `trace` (traceId, spanId), so a
-report entry can be looked up in the tracing UI.
+worker. The `/api/v1/sqlanalyzer/reports` JSON (if the endpoint is enabled) includes the same `trace`
+(traceId, spanId), so a report entry can be looked up in the tracing UI.
 
 Caveats:
 - If the request's trace was **not sampled**, no recommendation span is exported (parent-based
@@ -552,7 +567,7 @@ Caveats:
 - Export is best-effort. If the collector is down or the SDK's span queue is full, recommendation
   spans are lost and no analyzer metric shows it; failed exports appear only in the application's log.
   Metrics are cumulative by default, so counts catch up on the next successful push unless the
-  application restarts first. `/api/v1/sqlanalyzer/reports` still lists recent findings.
+  application restarts first. `/api/v1/sqlanalyzer/reports`, if enabled, still lists recent findings.
 
 ### Enabling it in an application
 

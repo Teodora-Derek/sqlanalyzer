@@ -32,8 +32,9 @@ public class SqlAnalyzerWebAutoConfiguration {
         return registration;
     }
 
+    /** Opt-in: the endpoint has no authentication and its reports contain SQL. */
     @Bean
-    @ConditionalOnProperty(prefix = "sqlanalyzer.report", name = "endpoint-enabled", matchIfMissing = true)
+    @ConditionalOnProperty(prefix = "sqlanalyzer.report", name = "endpoint-enabled", havingValue = "true")
     public ReportController sqlAnalyzerReportController(ReportStore reportStore) {
         return new ReportController(reportStore);
     }

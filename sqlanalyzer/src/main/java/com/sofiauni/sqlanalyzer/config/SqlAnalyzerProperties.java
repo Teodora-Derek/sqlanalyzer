@@ -164,8 +164,12 @@ public class SqlAnalyzerProperties {
     public static class Report {
         /** Maximum number of recommendations retained in the in-memory ring buffer. */
         private int capacity = 500;
-        /** Expose the read-only report controller (only effective in web applications). */
-        private boolean endpointEnabled = true;
+        /**
+         * Expose the read-only report controller (only effective in web applications). Off by default:
+         * the endpoint has no authentication, and its reports contain SQL with table and column names
+         * and, in some cases, data values.
+         */
+        private boolean endpointEnabled = false;
 
         public int getCapacity() {
             return capacity;

@@ -4,6 +4,8 @@ import com.sofiauni.sqlanalyzer.analyzer.metrics.AnalyzerMetrics;
 import com.sofiauni.sqlanalyzer.analyzer.metrics.MicrometerAnalyzerMetrics;
 import com.sofiauni.sqlanalyzer.analyzer.metrics.NoOpAnalyzerMetrics;
 import com.sofiauni.sqlanalyzer.analyzer.pipeline.AnalysisDispatcher;
+import com.sofiauni.sqlanalyzer.analyzer.report.ReportController;
+import com.sofiauni.sqlanalyzer.analyzer.report.ReportStore;
 import com.sofiauni.sqlanalyzer.analyzer.telemetry.OpenTelemetryReportSink;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -12,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 
 import javax.sql.DataSource;
 
@@ -21,12 +24,18 @@ import static org.mockito.Mockito.mock;
 /** The library as different consumers see it: with and without the optional dependencies. */
 class SqlAnalyzerAutoConfigurationTest {
 
+    private static final AutoConfigurations LIBRARY = AutoConfigurations.of(
+            SqlAnalyzerMetricsConfiguration.class,
+            SqlAnalyzerOpenTelemetryConfiguration.class,
+            SqlAnalyzerAutoConfiguration.class,
+            SqlAnalyzerWebAutoConfiguration.class);
+
     private final ApplicationContextRunner consumer = new ApplicationContextRunner()
-            .withConfiguration(AutoConfigurations.of(
-                    SqlAnalyzerMetricsConfiguration.class,
-                    SqlAnalyzerOpenTelemetryConfiguration.class,
-                    SqlAnalyzerAutoConfiguration.class,
-                    SqlAnalyzerWebAutoConfiguration.class))
+            .withConfiguration(LIBRARY)
+            .withBean(DataSource.class, () -> mock(DataSource.class));
+
+    private final WebApplicationContextRunner webConsumer = new WebApplicationContextRunner()
+            .withConfiguration(LIBRARY)
             .withBean(DataSource.class, () -> mock(DataSource.class));
 
     @Test
@@ -55,6 +64,33 @@ class SqlAnalyzerAutoConfigurationTest {
             assertThat(context).hasNotFailed();
             assertThat(context.getBean(DataSource.class)).isNotInstanceOf(ProxyDataSource.class);
             assertThat(context).doesNotHaveBean(AnalysisDispatcher.class);
+        });
+    }
+
+    @Test
+    void doesNotExposeTheReportEndpointByDefault() {
+        webConsumer.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).doesNotHaveBean(ReportController.class);
+            // the analysis itself still runs
+            assertThat(context).hasBean("requestCorrelationFilter");
+            assertThat(context).hasSingleBean(ReportStore.class);
+        });
+    }
+
+    @Test
+    void exposesTheReportEndpointWhenEnabled() {
+        webConsumer.withPropertyValues("sqlanalyzer.report.endpoint-enabled=true").run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(ReportController.class);
+        });
+    }
+
+    @Test
+    void doesNotExposeTheReportEndpointWhenDisabled() {
+        webConsumer.withPropertyValues("sqlanalyzer.report.endpoint-enabled=false").run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).doesNotHaveBean(ReportController.class);
         });
     }
 }
